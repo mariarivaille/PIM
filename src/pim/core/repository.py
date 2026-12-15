@@ -572,6 +572,18 @@ class Repository:
             res = await s.scalars(query.order_by(ChatMessage.id.desc()).limit(limit))
             return list(reversed(list(res)))
 
+    async def plans_created(self, user_id: int, since: datetime | None, until: datetime) -> tuple[list[Task], list[Event]]:
+        """Дела и события, заведённые пользователем за период (для рефлексии: из них тоже видно, как он живёт).
+        Поручения от близких (assigned_by) — не его планы, их не берём."""
+        async with self._sm() as s:
+            tq = select(Task).where(Task.user_id == user_id, Task.assigned_by.is_(None), Task.created_at <= until)
+            eq = select(Event).where(Event.user_id == user_id, Event.created_at <= until)
+            if since:
+                tq, eq = tq.where(Task.created_at > since), eq.where(Event.created_at > since)
+            tasks = list(await s.scalars(tq.order_by(Task.created_at).limit(40)))
+            events = list(await s.scalars(eq.order_by(Event.created_at).limit(20)))
+            return tasks, events
+
     async def mark_reflected(self, user_id: int, until: datetime) -> None:
         async with self._sm() as s, s.begin():
             user = await s.get(User, user_id)

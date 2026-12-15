@@ -111,3 +111,20 @@ def test_one_word_is_not_a_fact():
     from pim.memory.reflection import _is_fact
     assert not _is_fact("Мама") and not _is_fact("Оля.")
     assert _is_fact("Кот - Барсик") and _is_fact("Встаёт в 7:30")
+
+
+async def test_reflection_sees_tasks_and_events(repo, user):
+    """Факты выводятся и из дел: модель получает дела и события, заведённые за период (без чужих поручений)."""
+    other = await repo.get_or_create_user(2, 200, "Europe/Moscow")
+    await repo.create_task(user.id, "Записаться к ортодонту")
+    await repo.create_assigned_task(user.id, other.id, title="Купить хлеб")  # поручение — не её план
+    start = utcnow() + timedelta(days=3)
+    await repo.create_event(user.id, title="Тренировка по боксу", starts_at=start, ends_at=start + timedelta(hours=1))
+    await chat(repo, user, "запиши к ортодонту", "Записал", at=utcnow() + timedelta(seconds=1))
+
+    llm = ScriptedLLM([answer(add=[{"kind": "routine", "content": "Лечится у ортодонта", "until_date": ""}])])
+    result = await Reflector(llm, repo, max_memories=150).reflect(user)
+    prompt = llm.calls[0][0].content
+    assert [m.content for m in result.added] == ["Лечится у ортодонта"]
+    assert "дело: Записаться к ортодонту" in prompt and "событие: Тренировка по боксу" in prompt
+    assert "Купить хлеб" not in prompt
