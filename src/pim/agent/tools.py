@@ -31,6 +31,7 @@ from pim.core.timeutils import (
     to_local,
 )
 from pim.learning.timing import TimeProfile
+from pim.core.yearly import about_person_date
 from pim.lists.matching import display_name, match_items, match_list, normalize
 from pim.llm.base import ToolSpec
 from pim.sharing.people import find_person
@@ -124,6 +125,9 @@ def memory_requested(ctx: "ToolContext") -> bool:
             return False
         text = text.split(COMMENT_MARK, 1)[1]
     if EXPLICIT_MEMORY_REQUEST.search(text):
+        return True
+    if about_person_date(text):
+        # «у Андрея др 12 декабря» — дату близкого сообщают ровно затем, чтобы бот её помнил
         return True
     return MEMORY_OFFER.lower() in ctx.prev_assistant.lower() and bool(AFFIRMATIVE.match(ctx.user_text))
 

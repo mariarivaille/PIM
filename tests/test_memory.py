@@ -174,3 +174,16 @@ async def test_delete_facts_command_skips_llm(repo, user):
     reply = await agent.handle(user, "удали факты 2 и 9")
     assert reply.text == "🗑 Забыл факт 2: в отпуске\nФакта 9 нет в памяти"
     assert [m.content for m in await repo.list_memories(user.id)] == ["мама — Ольга"]
+
+
+async def test_date_of_close_person_is_saved_without_asking(repo, user):
+    from pim.agent.tools import ToolContext, memory_requested, run_tool
+    from pim.core.models import MemoryKind
+
+    ctx = ToolContext(repo, user, user_text="у Андрея др 12 декабря")
+    assert memory_requested(ctx)
+    res = await run_tool(ctx, "remember", {"content": "День рождения Андрея — 12 декабря", "kind": "fact"})
+    assert "error" not in res
+    (m,) = await repo.list_memories(user.id)
+    assert m.kind == MemoryKind.PERSON and (m.date_month, m.date_day) == (12, 12)
+    assert not memory_requested(ToolContext(repo, user, user_text="купить торт на 12 декабря"))
