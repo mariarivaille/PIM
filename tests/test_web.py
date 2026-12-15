@@ -96,7 +96,7 @@ async def test_actions(client, repo, user):
     mem = await repo.add_memory(user.id, "Кот — Барсик")
     data = client.get("/api/memory", headers=auth(user.id)).json()
     assert any(m["content"] == "Кот — Барсик" for s in data["sections"] for m in s["items"])
-    assert client.delete(f"/api/memory/{mem.number}", headers=auth(user.id)).json()["ok"]
+    assert client.delete(f"/api/memory/{mem.id}", headers=auth(user.id)).json()["ok"]
     assert await repo.list_memories(user.id) == []
 
 

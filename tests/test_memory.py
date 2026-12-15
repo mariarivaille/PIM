@@ -187,3 +187,21 @@ async def test_date_of_close_person_is_saved_without_asking(repo, user):
     (m,) = await repo.list_memories(user.id)
     assert m.kind == MemoryKind.PERSON and (m.date_month, m.date_day) == (12, 12)
     assert not memory_requested(ToolContext(repo, user, user_text="купить торт на 12 декабря"))
+
+
+async def test_renumber_follows_list_order(repo, user):
+    from datetime import timedelta
+
+    from pim.core.models import MemoryKind, utcnow
+
+    await repo.add_memory(user.id, "Ходит в зал", MemoryKind.ROUTINE)                    # 1
+    await repo.add_memory(user.id, "Парень — Андрей", MemoryKind.PERSON)                 # 2
+    gone = await repo.add_memory(user.id, "Отпуск до 14 декабря", MemoryKind.FACT,
+                                 expires_at=utcnow() + timedelta(days=1))                # 3
+    await repo.add_memory(user.id, "Брат — Савва", MemoryKind.PERSON)                    # 4
+    await repo.update_memory(user.id, gone.number, expires_at=utcnow() - timedelta(minutes=1))
+    await repo.renumber_memories(user.id)
+    listed = [(m.number, m.content) for m in await repo.list_memories(user.id)]
+    assert sorted(listed) == [(1, "Парень — Андрей"), (2, "Брат — Савва"), (3, "Ходит в зал")]
+    new = await repo.add_memory(user.id, "Кот — Барсик", MemoryKind.PERSON)
+    assert new.number == 5  # после всех, включая истёкший: номера не пересекаются

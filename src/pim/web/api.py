@@ -88,7 +88,7 @@ def _all_day_count(e: Event, tz: str) -> int:
 
 
 def memory_json(m: Memory, tz: str) -> dict[str, Any]:
-    return {"number": m.number, "kind": str(m.kind.value if hasattr(m.kind, "value") else m.kind),
+    return {"id": m.id, "number": m.number, "kind": str(m.kind.value if hasattr(m.kind, "value") else m.kind),
             "content": m.content, "until": format_local(m.expires_at, tz) if m.expires_at else None}
 
 
@@ -216,9 +216,11 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         await repo.update_event(user.id, event_id, cancelled=True, next_reminder_at=None)
         return {"ok": True}
 
-    @app.delete("/api/memory/{number}")
-    async def forget(number: int, user: User = Depends(current_user)):
-        if await repo.delete_memory(user.id, number) is None:
+    @app.delete("/api/memory/{memory_id}")
+    async def forget(memory_id: int, user: User = Depends(current_user)):
+        """По id, а не по номеру: номера перестраиваются при показе /memory в чате."""
+        memory = await repo.memory_by_id(user.id, memory_id)
+        if memory is None or await repo.delete_memory(user.id, memory.number) is None:
             raise HTTPException(404, "такого факта нет")
         return {"ok": True}
 

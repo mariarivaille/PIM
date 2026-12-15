@@ -332,6 +332,7 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
     @router.message(Command("memory"))
     async def memory(message: Message):
         user = await ensure_user(message)
+        await repo.renumber_memories(user.id)  # номера подряд, как в списке
         await message.answer(memory_list(await repo.list_memories(user.id), user.timezone, user.auto_memory))
 
     async def flush(user_id: int, items: list[Incoming]):

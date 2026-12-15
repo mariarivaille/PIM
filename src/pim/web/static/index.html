@@ -257,16 +257,16 @@ function renderMemory() {
     return;
   }
   el.innerHTML = sections.map((s) => `<h2>${esc(s.title)}</h2><div class="card">${s.items.map((m) =>
-      `<div class="row plain" data-memory="${m.number}"><div class="body"><div class="title">${esc(m.content)}</div>
+      `<div class="row plain" data-memory="${m.id}"><div class="body"><div class="title">${esc(m.content)}</div>
        ${m.until ? `<div class="meta">до ${esc(m.until)}</div>` : ""}</div></div>`).join("")}</div>`).join("") +
     `<div class="foot">${memory.auto ? "Запоминаю важное из разговоров сам." : "Запоминаю только по просьбе."} Нажми на факт, чтобы удалить.</div>`;
 }
 
-async function memoryMenu(number) {
-  const m = memory.sections.flatMap((s) => s.items).find((x) => x.number === number);
+async function memoryMenu(id) {
+  const m = memory.sections.flatMap((s) => s.items).find((x) => x.id === id);
   const choice = await ask(`Забыть?\n«${m ? m.content : ""}»`, [{id: "forget", type: "destructive", text: "Забыть"}]);
   if (choice === "forget") {
-    try { await api(`/api/memory/${number}`, {method: "DELETE"}); haptic("warning"); loadMemory(); }
+    try { await api(`/api/memory/${id}`, {method: "DELETE"}); haptic("warning"); loadMemory(); }
     catch (e) { alertMsg(e.message); }
   }
 }

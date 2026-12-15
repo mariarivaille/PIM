@@ -46,6 +46,10 @@ def _apply_yearly_date(memory: Memory) -> bool:
     return found is not None
 
 
+# Порядок разделов памяти — в /memory, в Mini App и для нумерации фактов
+MEMORY_KIND_ORDER = [MemoryKind.PERSON, MemoryKind.ROUTINE, MemoryKind.PREFERENCE, MemoryKind.FACT]
+
+
 class Repository:
     """Единая точка доступа к данным. Каждый метод — своя короткая транзакция."""
 
@@ -217,6 +221,22 @@ class Repository:
             user = await s.get(User, user_id)
             if user:
                 user.last_dates_on = local_date
+
+    async def renumber_memories(self, user_id: int) -> None:
+        """Номера подряд, в том порядке, в каком факты стоят в /memory (по разделам). Зовётся перед показом списка:
+        «удали факт 3» относится к последнему показанному списку, а пробелы от удалённых и истёкших фактов уходят."""
+        order = {kind: i for i, kind in enumerate(MEMORY_KIND_ORDER)}
+        now = utcnow()
+        async with self._sm() as s, s.begin():
+            memories = list(await s.scalars(select(Memory).where(Memory.user_id == user_id)))
+            active = [m for m in memories if m.expires_at is None or m.expires_at > now]
+            expired = [m for m in memories if m not in active]
+            active.sort(key=lambda m: (order.get(MemoryKind(m.kind), len(order)), m.number or 0, m.id))
+            for i, m in enumerate(active + expired, 1):
+                m.number = i
+            user = await s.get(User, user_id)
+            if user:
+                user.memory_seq = len(memories)
 
     async def delete_memory(self, user_id: int, number: int) -> Memory | None:
         async with self._sm() as s, s.begin():
