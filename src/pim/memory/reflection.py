@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from pim.core.models import ChatMessage, Event, Memory, MemoryKind, MemorySource, Task, User, utcnow
 from pim.core.repository import Repository
+from pim.core.text import useful_note
 from pim.core.timeutils import to_local
 from pim.llm.base import LLMProvider, Message
 from pim.llm.jsonout import extract_json
@@ -97,9 +98,9 @@ def _render_memories(memories: list[Memory]) -> str:
 
 
 def _render_plans(tasks: list[Task], events: list[Event]) -> str:
-    lines = [f"- дело: {t.title}" + (f" ({t.notes})" if t.notes else "") for t in tasks]
+    lines = [f"- дело: {t.title}" + (f" ({note})" if (note := useful_note(t.title, t.notes)) else "") for t in tasks]
     lines += [f"- событие: {e.title}" + (f" ({e.location})" if e.location else "") for e in events]
-    return "\n".join(lines) or "(нет)"
+    return "\n".join(dict.fromkeys(lines)) or "(нет)"  # одинаковые строки (перенесённые копии) — один раз
 
 
 def parse_reflection(raw: str) -> dict:
