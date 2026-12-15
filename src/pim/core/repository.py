@@ -28,18 +28,21 @@ from pim.core.models import (
 )
 from pim.core.text import useful_note
 from pim.core.timeutils import next_occurrence
-from pim.core.yearly import parse_yearly_date
+from pim.core.yearly import parse_yearly_date, about_person_date
 
 
 INVITE_TTL = timedelta(days=7)
 
 
 def _apply_yearly_date(memory: Memory) -> bool:
-    """Ежегодная дата из текста факта — в поля date_*; True, если нашлась."""
+    """Ежегодная дата из текста факта — в поля date_*; True, если нашлась. Дата близкого (ДР, годовщина) —
+    всегда раздел «Люди»."""
     found = parse_yearly_date(memory.content)
     memory.date_month = found.month if found else None
     memory.date_day = found.day if found else None
     memory.date_year = found.year if found else None
+    if about_person_date(memory.content):
+        memory.kind = MemoryKind.PERSON
     return found is not None
 
 
@@ -175,11 +178,14 @@ class Repository:
             return memory if memory and memory.user_id == user_id else None
 
     async def backfill_memory_dates(self) -> int:
-        """Проставить ежегодные даты фактам, сохранённым до появления этой функции."""
+        """Проставить ежегодные даты фактам, сохранённым до появления этой функции, и перенести даты близких
+        в «Люди» (раньше модель клала их куда придётся)."""
         async with self._sm() as s, s.begin():
             found = 0
-            for memory in await s.scalars(select(Memory).where(Memory.date_month.is_(None))):
-                if _apply_yearly_date(memory):
+            for memory in await s.scalars(select(Memory).where(
+                    or_(Memory.date_month.is_(None), Memory.kind != MemoryKind.PERSON))):
+                had_date = memory.date_month is not None
+                if _apply_yearly_date(memory) and not had_date:
                     found += 1
             return found
 

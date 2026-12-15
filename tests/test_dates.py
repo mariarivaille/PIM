@@ -127,3 +127,18 @@ def test_reminder_times():
     # время подарка уже прошло (дата завтра) — ближайшее разумное, не в прошлом
     late = reminder_at(date(2026, 11, 11), GIFT_OFFSET, now, TZ)
     assert late > now and late - now < timedelta(hours=3)
+
+
+async def test_dates_of_people_go_to_people(repo, user):
+    from pim.core.models import MemoryKind
+    from pim.core.yearly import about_person_date
+
+    assert about_person_date("День рождения отца — 22 марта")
+    assert about_person_date("Годовщина с Андреем — 5 мая")
+    assert not about_person_date("Мой ДР — 5 мая") and not about_person_date("День рождения — 5 мая")
+    assert not about_person_date("Брат — Савва")  # без даты
+
+    m = await repo.add_memory(user.id, "День рождения отца — 22 марта", MemoryKind.FACT)
+    assert m.kind == MemoryKind.PERSON
+    own = await repo.add_memory(user.id, "Мой ДР — 5 мая", MemoryKind.FACT)
+    assert own.kind == MemoryKind.FACT

@@ -22,6 +22,16 @@ YEARLY_MARKERS = re.compile(
 )
 
 
+# Своя дата («Мой ДР — 5 мая», «День рождения — 5 мая») — не про другого человека
+_OWN_DATE = re.compile(r"^\s*(мо[йяеё]|у меня|я\b)|^\s*(день рождения|др|д\.\s?р\.?)\s*[—–:-]", re.IGNORECASE)
+
+
+def about_person_date(text: str) -> bool:
+    """«День рождения отца — 22 марта», «Годовщина с Андреем — 5 мая» — памятная дата другого человека:
+    такой факт всегда в разделе «Люди», рядом с остальным о близких (модель кладёт то в «Прочее», то в «Люди»)."""
+    return parse_yearly_date(text) is not None and not _OWN_DATE.search(text)
+
+
 @dataclass(frozen=True)
 class YearlyDate:
     month: int
