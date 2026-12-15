@@ -7,6 +7,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from pim.core.calendar import Occurrence, rrule_text, rule_text
 from pim.core.models import Event, ItemList, ListItem, Memory, MemoryKind, MemorySource, Task, TaskStatus, utcnow
+from pim.core.text import useful_note
 from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, plural_ru, to_local
 from pim.agent.tools import lead_text
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile
@@ -284,8 +285,8 @@ def task_card(task: Task, tz: str, auto_time: bool = False, show_remind: bool = 
                          + f" — за {lead_text(task.due_at - task.remind_at)}")
     if task.rrule:
         parts.append(f"🔁 {rule_text(task.rrule, task.due_at or task.created_at, tz)}")
-    if task.notes:
-        parts.append(html.escape(task.notes))
+    if note := useful_note(task.title, task.notes):
+        parts.append(html.escape(note))
     if auto_time and task.due_at:
         parts.append("<i>Время выбрал сам — если нужно другое, скажи, например «перенеси на 15:00».</i>")
     return "\n".join(parts)
@@ -461,8 +462,8 @@ def event_card(event: Event, tz: str) -> str:
         lines.append(f"🔁 {rrule_text(event, tz)}")
     if event.location:
         lines.append(f"📍 {html.escape(event.location)}")
-    if event.notes:
-        lines.append(html.escape(event.notes))
+    if note := useful_note(event.title, event.notes):
+        lines.append(html.escape(note))
     if event.next_reminder_at and not event.all_day:
         lines.append(f"🔔 напомню {format_local(event.next_reminder_at, tz)}"
                      + (f" — за {lead_text(timedelta(minutes=event.remind_before))}" if event.remind_before else ""))
@@ -482,8 +483,8 @@ def event_reminder_text(occ: Occurrence, tz: str, now) -> str:
     lines = [head, "", f"<b>{html.escape(occ.event.title)}</b>", f"🗓 {_event_time(occ, tz)}"]
     if occ.event.location:
         lines.append(f"📍 {html.escape(occ.event.location)}")
-    if occ.event.notes:
-        lines.append(html.escape(occ.event.notes))
+    if note := useful_note(occ.event.title, occ.event.notes):
+        lines.append(html.escape(note))
     return "\n".join(lines)
 
 
@@ -547,8 +548,8 @@ def tasks_text(tasks: list[Task], tz: str, events: list[Occurrence] | None = Non
         due = f" — {format_local(t.due_at, tz)}" if t.due_at else ""
         rep = " 🔁" if t.rrule else ""
         lines.append(f"{i}. {html.escape(t.title)}{due}{rep}")
-        if t.notes:
-            lines.append(f"    <i>{html.escape(t.notes)}</i>")
+        if note := useful_note(t.title, t.notes):
+            lines.append(f"    <i>{html.escape(note)}</i>")
     lines.append("\nЧтобы закрыть или перенести — напиши, например: «второе сделано», «третье на пятницу».")
     return _fit(lines)
 

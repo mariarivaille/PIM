@@ -26,6 +26,7 @@ from pim.core.models import (
     User,
     utcnow,
 )
+from pim.core.text import useful_note
 from pim.core.timeutils import next_occurrence
 from pim.core.yearly import parse_yearly_date
 
@@ -595,7 +596,8 @@ class Repository:
         remind_at: datetime | None = None,
     ) -> Task:
         async with self._sm() as s, s.begin():
-            task = Task(user_id=user_id, title=title, due_at=due_at, rrule=rrule, notes=notes, remind_at=remind_at)
+            task = Task(user_id=user_id, title=title, due_at=due_at, rrule=rrule, notes=useful_note(title, notes),
+                        remind_at=remind_at)
             s.add(task)
         return task
 
@@ -621,6 +623,8 @@ class Repository:
             old_due, old_remind = task.due_at, task.remind_at
             for k, v in fields.items():
                 setattr(task, k, v)
+            if "notes" in fields or "title" in fields:
+                task.notes = useful_note(task.title, task.notes)
             if "due_at" in fields and "remind_at" not in fields and old_remind and old_due:
                 # перенесли дело — напоминание едет вместе с ним, с тем же запасом
                 task.remind_at = task.due_at - (old_due - old_remind) if task.due_at else None
@@ -660,6 +664,8 @@ class Repository:
 
     async def create_event(self, user_id: int, **fields) -> Event:
         async with self._sm() as s, s.begin():
+            if "notes" in fields:
+                fields["notes"] = useful_note(fields.get("title"), fields["notes"])
             event = Event(user_id=user_id, **fields)
             s.add(event)
         return event
@@ -676,6 +682,8 @@ class Repository:
                 return None
             for k, v in fields.items():
                 setattr(event, k, v)
+            if "notes" in fields or "title" in fields:
+                event.notes = useful_note(event.title, event.notes)
             return event
 
     async def list_events(self, user_id: int) -> list[Event]:

@@ -16,6 +16,7 @@ from pim.agent.tools import lead_text
 from pim.core import calendar as cal
 from pim.core.models import Event, Memory, Task, TaskStatus, User, utcnow
 from pim.core.repository import Repository
+from pim.core.text import useful_note
 from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, to_local
 from pim.web.auth import InvalidInitData, validate_init_data
 
@@ -53,7 +54,7 @@ def _task_group(task: Task, today: date, tz: str) -> str:
 
 def task_json(task: Task, tz: str, today: date, n: int, by_name: str | None = None) -> dict[str, Any]:
     now = utcnow()
-    out: dict[str, Any] = {"id": task.id, "n": n, "title": task.title, "notes": task.notes,
+    out: dict[str, Any] = {"id": task.id, "n": n, "title": task.title, "notes": useful_note(task.title, task.notes),
                            "group": _task_group(task, today, tz), "recurring": bool(task.rrule), "from": by_name}
     if task.due_at:
         local = to_local(task.due_at, tz)
@@ -76,7 +77,7 @@ def event_json(occ: cal.Occurrence, tz: str) -> dict[str, Any]:
     e = occ.event
     out: dict[str, Any] = {"kind": "event", "id": e.id, "title": e.title, "time": _event_time(occ, tz),
                            "sort": "00:00" if e.all_day else f"{to_local(occ.start, tz):%H:%M}",
-                           "location": e.location, "notes": e.notes, "recurring": bool(e.rrule)}
+                           "location": e.location, "notes": useful_note(e.title, e.notes), "recurring": bool(e.rrule)}
     if e.remind_before and not e.all_day:
         out["remind"] = f"напомню за {lead_text(timedelta(minutes=e.remind_before))}"
     return out
@@ -152,7 +153,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
                 local = to_local(t.due_at, tz)
                 day_entry(local.date())["items"].append(
                     {"kind": "task", "id": t.id, "title": t.title, "time": f"{local:%H:%M}", "sort": f"{local:%H:%M}",
-                     "notes": t.notes, "recurring": bool(t.rrule)})
+                     "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule)})
         for d in days.values():
             d["items"].sort(key=lambda i: (i["sort"], i["kind"] != "event"))
 
