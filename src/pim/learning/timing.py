@@ -4,14 +4,15 @@
 - на напоминания в какие часы почти не реагирует;
 - на сколько обычно откладывает.
 
-Выводы делаются только при достаточном числе наблюдений — до этого профиль пустой и всё работает по умолчанию.
+Дни отпусков и поездок (многодневные события на весь день в календаре) не учитываются: там другой часовой пояс
+и режим, и они портили бы выводы о будних днях. Выводы делаются только при достаточном числе наблюдений — до этого профиль пустой и всё работает по умолчанию.
 """
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from pim.core.models import TaskEvent, TaskEventKind, User, utcnow
+from pim.core.models import Event, TaskEvent, TaskEventKind, User, utcnow
 from pim.core.repository import Repository
 from pim.core.timeutils import QUIET_FROM, QUIET_TO, to_local
 
@@ -84,9 +85,12 @@ class TimeProfile:
         return lines
 
 
-def build_profile(events: list[TaskEvent], tz: str) -> TimeProfile:
+def build_profile(events: list[TaskEvent], tz: str,
+                  skip: list[tuple[datetime, datetime]] = ()) -> TimeProfile:
+    """skip — отрезки, которые не говорят о привычках (отпуск, поездка): там другой часовой пояс и режим."""
     profile = TimeProfile()
     by_task: dict[int, list[TaskEvent]] = defaultdict(list)
+    events = [e for e in events if not any(start <= e.at < end for start, end in skip)]
     for e in events:
         if e.task_id is not None:
             by_task[e.task_id].append(e)
@@ -109,6 +113,13 @@ def build_profile(events: list[TaskEvent], tz: str) -> TimeProfile:
     return profile
 
 
+def away_periods(events: list[Event]) -> list[tuple[datetime, datetime]]:
+    """Многодневные события на весь день (отпуск, командировка, поездка) — время вне обычного режима."""
+    return [(e.starts_at, e.ends_at) for e in events
+            if e.all_day and not e.rrule and e.ends_at - e.starts_at > timedelta(days=1)]
+
+
 async def load_profile(repo: Repository, user: User, now: datetime | None = None) -> TimeProfile:
     since = (now or utcnow()) - timedelta(days=WINDOW_DAYS)
-    return build_profile(await repo.task_events(user.id, since), user.timezone)
+    return build_profile(await repo.task_events(user.id, since), user.timezone,
+                         skip=away_periods(await repo.list_events(user.id)))

@@ -164,10 +164,16 @@ async def test_lead_time_moves_with_task(repo, user):
 
 
 async def test_recurring_keeps_lead_time(repo, user):
-    task = await repo.create_task(user.id, "спортзал", due_at=parse_local("2026-11-16T19:00", TZ),
-                                  rrule="FREQ=WEEKLY", remind_at=parse_local("2026-11-16T18:15", TZ))
+    from datetime import timedelta
+
+    from pim.core.models import utcnow
+    # завтра 19:00: следующий раз считается от «сейчас», поэтому дата не зашита в тест
+    day = (to_local(utcnow(), TZ) + timedelta(days=1)).date().isoformat()
+    task = await repo.create_task(user.id, "спортзал", due_at=parse_local(f"{day}T19:00", TZ),
+                                  rrule="FREQ=WEEKLY", remind_at=parse_local(f"{day}T18:15", TZ))
     nxt = await repo.complete_task(user.id, task.id, TZ)
-    assert to_local(nxt.remind_at, TZ).strftime("%d.%m %H:%M") == "23.11 18:15"
+    assert nxt.due_at - task.due_at == timedelta(days=7)
+    assert nxt.due_at - nxt.remind_at == timedelta(minutes=45)  # запас 45 мин сохранился
 
 
 def test_lead_text():

@@ -140,3 +140,17 @@ def test_habits_text():
     assert "Выходные: пока не понял — нужно ещё 1 наблюдение" in text
     assert "<b>8:00</b> почти не реагируешь" in text
     assert "Откладываешь обычно <b>на 2 ч</b>" in text
+
+
+def test_vacation_is_not_a_habit():
+    """В отпуске (другой пояс, напоминания игнорирует) — не повод считать 10:00 «плохим» часом дома."""
+    from pim.learning.timing import away_periods
+
+    vacation = SimpleNamespace(all_day=True, rrule=None, starts_at=MONDAY, ends_at=MONDAY + timedelta(days=14))
+    meeting = SimpleNamespace(all_day=False, rrule=None, starts_at=MONDAY, ends_at=MONDAY + timedelta(hours=1))
+    skip = away_periods([vacation, meeting])
+    assert skip == [(vacation.starts_at, vacation.ends_at)]
+
+    ignored = [ev(TaskEventKind.REMINDED, MONDAY + timedelta(days=i, hours=10), task_id=300 + i) for i in range(5)]
+    assert build_profile(ignored, TZ).bad_hours == [10]
+    assert build_profile(ignored, TZ, skip=skip).bad_hours == []
