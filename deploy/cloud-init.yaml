@@ -94,5 +94,6 @@ runcmd:
   - cd /opt/pim/app && sudo -u pim -H uv pip install --python .venv/bin/python -e .
   # копия базы: каждую ночь на диск и, если в .env задан BACKUP_CHAT_ID, — файлом в Telegram
   - install -m 755 /opt/pim/app/deploy/pim-backup.sh /usr/local/bin/pim-backup
+  - install -m 755 /opt/pim/app/deploy/pim-restore.sh /usr/local/bin/pim-restore
   - systemctl daemon-reload
   - systemctl enable pim

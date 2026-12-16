@@ -220,6 +220,15 @@ class DateAlert(Base):
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class AdminAlert(Base):
+    """Предупреждение владельцу бота (истекает ключ, кончаются деньги): отметка, чтобы не слать его повторно."""
+
+    __tablename__ = "admin_alerts"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)  # «key-expiry:2026-12-17»
+    sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class TaskEventKind(StrEnum):
     REMINDED = "reminded"    # бот прислал напоминание
     DONE = "done"            # отметил сделанным (minutes — через сколько после напоминания, если было)

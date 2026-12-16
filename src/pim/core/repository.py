@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from pim.core.models import (
+    AdminAlert,
     ChatMessage,
     Event,
     TaskCard,
@@ -221,6 +222,14 @@ class Repository:
             user = await s.get(User, user_id)
             if user:
                 user.last_dates_on = local_date
+
+    async def admin_alert_sent(self, key: str) -> bool:
+        async with self._sm() as s:
+            return await s.get(AdminAlert, key) is not None
+
+    async def record_admin_alert(self, key: str, at: datetime) -> None:
+        async with self._sm() as s, s.begin():
+            await s.merge(AdminAlert(key=key, sent_at=at))
 
     async def renumber_memories(self, user_id: int) -> None:
         """Номера подряд, в том порядке, в каком факты стоят в /memory (по разделам). Зовётся перед показом списка:

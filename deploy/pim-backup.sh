@@ -13,11 +13,19 @@ mkdir -p "$DIR"
 OUT="$DIR/pim-$(date +%F).db"
 sqlite3 "$DB" ".backup '$OUT'"
 find "$DIR" -name 'pim-*.db' -mtime +14 -delete
+CHECK=$(sqlite3 "$OUT" "PRAGMA quick_check;" 2>&1 || true)
 
 env_value() { grep -E "^$1=" "$ENV" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r"; }
 TOKEN=$(env_value TELEGRAM_BOT_TOKEN)
 CHAT=$(env_value BACKUP_CHAT_ID)
-[ -n "$TOKEN" ] && [ -n "$CHAT" ] || exit 0
+[ -n "$TOKEN" ] && [ -n "$CHAT" ] || { [ "$CHECK" = "ok" ]; exit $?; }
+
+if [ "$CHECK" != "ok" ]; then
+  printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |
+    curl -sS -K - -o /dev/null --max-time 60 -F chat_id="$CHAT" \
+      --form-string text="⚠️ Копия базы PIM за $(date +%d.%m.%Y) не прошла проверку: $CHECK"
+  exit 1
+fi
 
 GZ=$(mktemp --suffix=.db.gz)
 trap 'rm -f "$GZ"' EXIT

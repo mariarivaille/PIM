@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     # Максимум фактов в памяти на пользователя (вся память идёт в промпт)
     max_memories: int = 150
     log_level: str = "INFO"
+    # Куда слать ошибки и предупреждения о ключе OpenRouter (pim/monitoring.py); пусто — первому из ALLOWED_USER_IDS
+    admin_chat_id: int | None = None
+
+    @property
+    def admin_chat(self) -> int | None:
+        return self.admin_chat_id or (self.allowed_user_ids[0] if self.allowed_user_ids else None)
 
     @field_validator("allowed_user_ids", mode="before")
     @classmethod

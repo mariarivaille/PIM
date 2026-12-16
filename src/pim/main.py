@@ -8,6 +8,7 @@ from pim.core.db import init_db, make_engine, make_sessionmaker
 from pim.core.repository import Repository
 from pim.llm.factory import make_provider
 from pim.memory.reflection import Reflector
+from pim.monitoring import ErrorAlerts, KeyMonitor
 from pim.reminders.scheduler import ReminderScheduler
 from pim.stt.factory import make_transcriber
 from pim.telegram.bot import TelegramNotifier, make_bot, make_dispatcher, setup_commands, setup_menu_button
@@ -48,6 +49,17 @@ async def main() -> None:
     )
 
     background = [asyncio.create_task(scheduler.run_forever())]
+    if (admin := settings.admin_chat) is not None:
+        async def to_admin(text: str) -> None:
+            await bot.send_message(admin, text)
+
+        alerts = ErrorAlerts(to_admin)
+        logging.getLogger().addHandler(alerts)
+        background.append(asyncio.create_task(alerts.run()))
+        if settings.openrouter_api_key:
+            monitor = KeyMonitor(repo, to_admin, settings.openrouter_api_key, settings.openrouter_base_url,
+                                 settings.default_timezone)
+            background.append(asyncio.create_task(monitor.run()))
     if settings.webapp_url:
         from pim.web.api import create_app, serve
 
