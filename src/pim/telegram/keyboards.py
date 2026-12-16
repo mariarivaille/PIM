@@ -194,9 +194,9 @@ def list_card(lst: ItemList, items: list[ListItem], shared_with: list[str] = ())
             text = f"{title} · осталось {left} из {len(items)}"
         else:
             text = f"{title} · всё отмечено ✅"
-    if shared_with:
+    if shared_with:  # в той же строке, что название и счётчик
         first, _, rest = text.partition("\n")
-        text = f"{first}\n<i>{html.escape(shared_caption(list(shared_with)))}</i>" + (f"\n{rest}" if rest else "")
+        text = f"{first} · <i>{html.escape(shared_caption(list(shared_with)))}</i>" + (f"\n{rest}" if rest else "")
     kb = InlineKeyboardBuilder()
     for item in items[:MAX_LIST_BUTTONS]:
         mark = "✅" if item.done else "☐"

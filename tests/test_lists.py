@@ -149,8 +149,8 @@ async def test_shared_list_caption(repo, user):
     names = await repo.list_shared_with(user.id, lst.id)
     assert names == ["Андрей"] and await repo.list_shared_with(andrey.id, lst.id) == ["Мария"]
     text, _ = list_card(lst, await repo.list_items(lst.id), names)
-    assert text == "🛒 <b>Покупки</b> · 1 пункт\n<i>общий: Андрей</i>" and "👥" not in text
+    assert text == "🛒 <b>Покупки</b> · 1 пункт · <i>общий: Андрей</i>" and "👥" not in text
     empty, _ = list_card(lst, [], names)
-    assert empty == "🛒 <b>Покупки</b>\n<i>общий: Андрей</i>\nПусто"
+    assert empty == "🛒 <b>Покупки</b> · <i>общий: Андрей</i>\nПусто"
     _, kb = lists_menu(await repo.user_lists(user.id), {lst.id: names})
     assert kb.inline_keyboard[0][0].text == "🛒 Покупки (1) · общий: Андрей"
