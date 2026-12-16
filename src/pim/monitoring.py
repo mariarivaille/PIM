@@ -2,7 +2,7 @@
 
 - Ошибки из логов (уровень ERROR) — коротким сообщением, одна и та же не чаще раза в час.
 - Ключ OpenRouter — раз в час проверка срока и остатка; предупреждение не чаще раза в день на каждую проблему
-  (отметки в БД, `admin_alerts`, — рестарты после деплоя не повторяют его).
+  (отметки в БД, `admin_alerts`, — рестарты после деплоя не повторяют его) и не ночью — кроме «ключ не принимается».
 """
 
 import asyncio
@@ -18,7 +18,7 @@ import httpx
 from pim.core.models import utcnow
 from pim.core.repository import Repository
 
-from pim.core.timeutils import format_local, plural_ru, to_local
+from pim.core.timeutils import QUIET_FROM, QUIET_TO, format_local, plural_ru, to_local
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +124,11 @@ async def fetch_key_status(api_key: str, base_url: str, client: httpx.AsyncClien
             await client.aclose()
 
 
+def is_quiet(now: datetime, tz: str) -> bool:
+    hour = to_local(now, tz).hour
+    return hour >= QUIET_FROM or hour < QUIET_TO
+
+
 def key_problems(status: KeyStatus, now: datetime, tz: str) -> dict[str, str]:
     """Проблема → текст. Ключи словаря — для отметки «уже предупреждал сегодня»."""
     if not status.valid:
@@ -163,6 +168,8 @@ class KeyMonitor:
         sent = []
         day = to_local(now, self._tz).date().isoformat()
         for kind, text in key_problems(status, now, self._tz).items():
+            if kind != "key-invalid" and is_quiet(now, self._tz):
+                continue  # до конца срока ещё есть время — утром
             mark = f"{kind}:{day}"
             if await self._repo.admin_alert_sent(mark):
                 continue

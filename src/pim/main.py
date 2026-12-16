@@ -5,10 +5,11 @@ from pim.agent.agent import Agent, History
 from pim.search.web import make_search
 from pim.config import get_settings
 from pim.core.db import init_db, make_engine, make_sessionmaker
+from pim.core.models import utcnow
 from pim.core.repository import Repository
 from pim.llm.factory import make_provider
 from pim.memory.reflection import Reflector
-from pim.monitoring import ErrorAlerts, KeyMonitor
+from pim.monitoring import ErrorAlerts, KeyMonitor, is_quiet
 from pim.reminders.scheduler import ReminderScheduler
 from pim.stt.factory import make_transcriber
 from pim.telegram.bot import TelegramNotifier, make_bot, make_dispatcher, setup_commands, setup_menu_button
@@ -51,7 +52,7 @@ async def main() -> None:
     background = [asyncio.create_task(scheduler.run_forever())]
     if (admin := settings.admin_chat) is not None:
         async def to_admin(text: str) -> None:
-            await bot.send_message(admin, text)
+            await bot.send_message(admin, text, disable_notification=is_quiet(utcnow(), settings.default_timezone))
 
         alerts = ErrorAlerts(to_admin)
         logging.getLogger().addHandler(alerts)

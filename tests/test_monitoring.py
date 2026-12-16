@@ -4,6 +4,7 @@ from datetime import timedelta
 import httpx
 
 from pim.core.models import utcnow
+from pim.core.timeutils import parse_local
 from pim.monitoring import ErrorAlerts, KeyMonitor, KeyStatus, fetch_key_status, key_problems
 from tests.conftest import TZ
 
@@ -77,7 +78,7 @@ async def test_key_monitor_warns_once_a_day(repo):
     async def send(text):
         sent.append(text)
 
-    now = utcnow()
+    now = parse_local("2026-12-17T12:00", TZ)
 
     async def fetch():
         return KeyStatus(expires_at=now + timedelta(days=2))
@@ -92,3 +93,24 @@ async def test_key_monitor_warns_once_a_day(repo):
         raise httpx.ConnectError("no network")
 
     assert await KeyMonitor(repo, send, "k", "", TZ, fetch=broken).check(now) == []
+
+
+async def test_key_warnings_wait_for_morning(repo):
+    sent = []
+
+    async def send(text):
+        sent.append(text)
+
+    night = parse_local("2026-12-18T00:10", TZ)
+
+    async def expiring():
+        return KeyStatus(expires_at=night + timedelta(days=4))
+
+    monitor = KeyMonitor(repo, send, "k", "", TZ, fetch=expiring)
+    assert await monitor.check(night) == []
+    assert await monitor.check(parse_local("2026-12-18T10:10", TZ)) == ["key-expiry"]
+
+    async def invalid():
+        return KeyStatus(valid=False)
+
+    assert await KeyMonitor(repo, send, "k", "", TZ, fetch=invalid).check(night) == ["key-invalid"]  # не ждёт
