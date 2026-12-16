@@ -87,8 +87,9 @@ def review_context(review: Review, tz: str) -> str | None:
     """Разбор простым текстом — в историю диалога, чтобы агент понял ответ на него («второе удали»)."""
     if not review.moved:
         return None
-    lines = ["[Вечерний разбор] Не успели — перенёс на завтра:"]
-    lines += [f"{i}. {t.title} — {format_local(t.due_at, tz)}" for i, t in enumerate(review.moved, 1)]
+    lines = ["[Вечерний разбор] Не успели — перенёс на завтра (пользователь видит без номеров; номер — место "
+             "дела сверху вниз):"]
+    lines += [f"{i}. {t.title} — {format_local(t.due_at, tz)} (id {t.id})" for i, t in enumerate(review.moved, 1)]
     return "\n".join(lines)
 
 

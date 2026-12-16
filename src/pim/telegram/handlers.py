@@ -57,6 +57,7 @@ from pim.telegram.keyboards import (
     memory_list,
     people_text,
     review_messages,
+    strike_review_line,
     task_card,
 )
 
@@ -180,7 +181,7 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
 
     @router.callback_query(ReviewAction.filter(F.action == "done"))
     async def on_review_done(cb: CallbackQuery, callback_data: ReviewAction):
-        """✅ N в разборе: закрыть дело, зачеркнуть его строку и убрать кнопку — сообщение остаётся одно."""
+        """✅ в разборе: закрыть дело, зачеркнуть его строку и убрать кнопку — сообщение остаётся одно."""
         user = await ensure_user(cb)
         task = await repo.complete_task(user.id, callback_data.task_id, user.timezone)
         if task is None:
@@ -188,13 +189,11 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         else:
             await cb.answer("✅ Сделано")
             await remove_cards(cb.bot, repo, task.id)
-        prefix = f"{callback_data.number}. "
-        lines = [f"<s>{line}</s> ✅" if line.startswith(prefix) and not line.endswith("✅") else line
-                 for line in cb.message.html_text.split("\n")]
+        text = strike_review_line(cb.message.html_text, callback_data.number)
         rows = [[b for b in row if b.callback_data != cb.data] for row in cb.message.reply_markup.inline_keyboard]
         rows = [row for row in rows if row]
         kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
-        await cb.message.edit_text("\n".join(lines), reply_markup=kb)
+        await cb.message.edit_text(text, reply_markup=kb)
 
     @router.callback_query(DateAction.filter())
     async def on_date_action(cb: CallbackQuery, callback_data: DateAction):

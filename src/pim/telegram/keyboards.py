@@ -1,5 +1,5 @@
 import html
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
@@ -67,7 +67,7 @@ def counter_text(name: str, before_title: str, before_due: str, task: Task, tz: 
 class ReviewAction(CallbackData, prefix="r"):
     action: str  # done
     task_id: int = 0
-    number: int = 0  # номер строки в сообщении разбора
+    number: int = 0  # место строки под заголовком «Не успели» (номеров в сообщении нет)
 
 
 class DateAction(CallbackData, prefix="d"):
@@ -341,32 +341,55 @@ def _tasks_word(n: int) -> str:
     return f"{n} {plural_ru(n, 'дело', 'дела', 'дел')}"
 
 
-def review_line(number: int, task: Task, tz: str) -> str:
-    return f"{number}. <b>{format_local(task.due_at, tz)}</b>  {html.escape(task.title)}"
+MOVED_HEADER = "Не успели — перенёс на завтра"
+BUTTON_TITLE = 22
 
 
-def review_messages(review: Review, tz: str) -> list[tuple[str, InlineKeyboardMarkup | None]]:
-    """Вечерний разбор одним сообщением: что перенесено на завтра (с кнопками «✅ N»), что ещё впереди сегодня."""
+def short_title(title: str, limit: int = BUTTON_TITLE) -> str:
+    return title if len(title) <= limit else title[:limit - 1].rstrip() + "…"
+
+
+def review_line(task: Task, tz: str, tomorrow: date) -> str:
+    local = to_local(task.due_at, tz)
+    when = f"{local:%H:%M}" if local.date() == tomorrow else format_local(task.due_at, tz)
+    return f"• <b>{when}</b>  {html.escape(task.title)}"
+
+
+def review_messages(review: Review, tz: str, now: datetime | None = None) -> list[tuple[str, InlineKeyboardMarkup | None]]:
+    """Вечерний разбор одним сообщением: что перенесено на завтра (кнопки «✅ название»), что ещё впереди сегодня.
+    Номеров нет: кнопка помнит место строки под заголовком (ReviewAction.number), агент — по review_context."""
     done = f"Сделано за день: {_tasks_word(review.done_today)} 💪" if review.done_today else ""
     if not (review.moved or review.later):
         return [(f"🌙 Все дела на сегодня закрыты 🎉 {done}".rstrip(), None)]
     lines = ["🌙 <b>Вечерний разбор</b>"] + ([done] if done else [])
     kb = None
     if review.moved:
+        tomorrow = to_local(now or utcnow(), tz).date() + timedelta(days=1)
         shown = review.moved[:MAX_REVIEW_CARDS]
-        lines += ["", f"Не успели — перенёс на завтра ({_tasks_word(len(review.moved))}):"]
-        lines += [review_line(i, t, tz) for i, t in enumerate(shown, 1)]
+        lines += ["", f"{MOVED_HEADER} ({_tasks_word(len(review.moved))}):"]
+        lines += [review_line(t, tz, tomorrow) for t in shown]
         if len(review.moved) > len(shown):
             lines.append(f"…и ещё {len(review.moved) - len(shown)} — в /tasks")
         builder = InlineKeyboardBuilder()
         for i, t in enumerate(shown, 1):
-            builder.button(text=f"✅ {i}", callback_data=ReviewAction(action="done", task_id=t.id, number=i))
-        builder.adjust(5)
+            builder.button(text=f"✅ {short_title(t.title)}", callback_data=ReviewAction(action="done", task_id=t.id, number=i))
+        builder.adjust(2)
         kb = builder.as_markup()
     if review.later:
         lines += ["", "Ещё сегодня:"]
         lines += [f"• <b>{to_local(t.due_at, tz):%H:%M}</b>  {html.escape(t.title)}" for t in review.later]
     return [("\n".join(lines), kb)]
+
+
+def strike_review_line(text: str, number: int) -> str:
+    """Зачеркнуть number-ю строку под заголовком «Не успели» (после ✅ в разборе)."""
+    lines = text.split("\n")
+    header = next((i for i, line in enumerate(lines) if line.startswith(MOVED_HEADER)), None)
+    if header is not None and 0 < number and header + number < len(lines):
+        i = header + number
+        if lines[i].startswith("• ") and not lines[i].endswith("✅"):
+            lines[i] = f"<s>{lines[i]}</s> ✅"
+    return "\n".join(lines)
 
 
 def _need_more(have: int, need: int) -> str:

@@ -154,3 +154,16 @@ def test_vacation_is_not_a_habit():
     ignored = [ev(TaskEventKind.REMINDED, MONDAY + timedelta(days=i, hours=10), task_id=300 + i) for i in range(5)]
     assert build_profile(ignored, TZ).bad_hours == [10]
     assert build_profile(ignored, TZ, skip=skip).bad_hours == []
+
+
+def test_late_reaction_still_counts():
+    """Напоминание в 10:00, закрыла в 13:30 — отреагировала; через сутки — уже нет."""
+    events = []
+    for i in range(3):
+        at = MONDAY + timedelta(days=i, hours=10)
+        events += [ev(TaskEventKind.REMINDED, at, task_id=300 + i),
+                   ev(TaskEventKind.DONE, at + timedelta(hours=3, minutes=30), task_id=300 + i)]
+    assert build_profile(events, TZ).bad_hours == []
+    late = [ev(TaskEventKind.DONE, e.at + timedelta(days=1), task_id=e.task_id) if e.kind == TaskEventKind.DONE else e
+            for e in events]
+    assert build_profile(sorted(late, key=lambda e: e.at), TZ).bad_hours == [10]

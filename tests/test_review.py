@@ -99,11 +99,12 @@ async def test_review_is_one_message(repo, user):
     for i in range(MAX_REVIEW_CARDS + 2):
         await repo.create_task(user.id, f"дело {i}", due_at=parse_local("2026-11-10T10:00", TZ) + timedelta(minutes=i))
     await repo.create_task(user.id, "позже", due_at=parse_local("2026-11-10T23:30", TZ))
-    [(text, kb)] = review_messages(await evening_review(repo, user, EVENING), TZ)
-    assert "перенёс на завтра (12 дел)" in text and "1. <b>ср 11.11 10:00</b>  дело 0" in text
+    [(text, kb)] = review_messages(await evening_review(repo, user, EVENING), TZ, now=EVENING)
+    assert "перенёс на завтра (12 дел)" in text and "• <b>10:00</b>  дело 0" in text and "1." not in text
     assert "…и ещё 2" in text and "• <b>23:30</b>  позже" in text
     buttons = [b.text for row in kb.inline_keyboard for b in row]
-    assert buttons == [f"✅ {i}" for i in range(1, MAX_REVIEW_CARDS + 1)]
+    assert buttons == [f"✅ дело {i}" for i in range(MAX_REVIEW_CARDS)]
+    assert [len(row) for row in kb.inline_keyboard] == [2] * (MAX_REVIEW_CARDS // 2)
 
 
 async def test_scheduler_review_goes_to_history(repo, user, monkeypatch):
@@ -116,7 +117,7 @@ async def test_scheduler_review_goes_to_history(repo, user, monkeypatch):
 
     assert await ReminderScheduler(repo, Notifier(), 30).tick_reviews() == 1
     [msg] = await repo.recent_messages(user.id, 10)
-    assert msg.role == "assistant" and "1. банк — ср 11.11 15:00" in msg.content
+    assert msg.role == "assistant" and "1. банк — ср 11.11 15:00 (id " in msg.content
 
 
 def test_all_done_message():
@@ -167,3 +168,16 @@ async def test_tasks_list_without_numbers_keeps_order_for_agent(repo, user):
     assert "1. подушка" in tasks_context(tasks, TZ) and "2. посылки" in tasks_context(tasks, TZ)  # агенту — места
     assert "<i>ПВЗ до 21:00</i>" in text and "Просрочено" in text and "например" not in text
     assert f"2. посылки — вс 15.11 20:30 (id {tasks[1].id})" in tasks_context(tasks, TZ)
+
+
+async def test_review_button_strikes_its_line(repo, user):
+    from pim.telegram.keyboards import strike_review_line
+
+    for title in ("банк", "аптека"):
+        await repo.create_task(user.id, title, due_at=parse_local("2026-11-10T15:00", TZ))
+    [(text, kb)] = review_messages(await evening_review(repo, user, EVENING), TZ, now=EVENING)
+    second = kb.inline_keyboard[0][1]
+    assert second.text == "✅ аптека"
+    struck = strike_review_line(text, 2)
+    assert "<s>• <b>15:00</b>  аптека</s> ✅" in struck and "<s>• <b>15:00</b>  банк" not in struck
+    assert strike_review_line(struck, 2) == struck and strike_review_line(text, 9) == text
