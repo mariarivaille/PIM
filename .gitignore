@@ -219,4 +219,12 @@ __marimo__/
 
 # local
 data/
-aid.db
+pim.db
+
+# macOS
+.DS_Store
+
+# SQLite: база и служебные файлы режима WAL
+*.db
+*.db-wal
+*.db-shm

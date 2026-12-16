@@ -1,5 +1,5 @@
 [project]
-name = "aid-assistant"
+name = "pim-assistant"
 version = "0.1.0"
 description = "Personal LLM assistant: Telegram bot that records tasks and reminds about them"
 requires-python = ">=3.11"
@@ -11,13 +11,17 @@ dependencies = [
     "openai>=1.50",
     "gigachat>=0.2",
     "python-dateutil>=2.9",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+# локальное распознавание голосовых (STT_PROVIDER=whisper): ~1.5 ГБ RAM
+whisper = ["faster-whisper>=1.1"]
 
 [project.scripts]
-aid = "aid.main:run"
+pim = "pim.main:run"
 
 [build-system]
 requires = ["setuptools>=68"]
