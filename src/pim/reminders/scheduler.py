@@ -12,6 +12,7 @@ from pim.memory.reflection import Reflector
 from pim.reminders.digest import Digest, build_digest, digest_due
 from pim.reminders.dates import UpcomingDate, alerts_for_today, dates_due, occurrence_key, user_upcoming_dates
 from pim.reminders.review import Review, evening_review, review_context, review_due, roll_over
+from pim.reminders.weekly import Weekly, build_weekly, weekly_context, weekly_due
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,8 @@ class Notifier(Protocol):
     async def send_review(self, user: User, review: Review) -> None: ...
 
     async def send_date_alert(self, user: User, upcoming: UpcomingDate) -> None: ...
+
+    async def send_weekly(self, user: User, week: Weekly) -> None: ...
 
     # имена — как получатель зовёт этого человека (Repository.display_name)
     async def send_assignment(self, assignee: User, task: Task, by_name: str) -> None: ...
@@ -132,6 +135,26 @@ class ReminderScheduler:
             await self._repo.mark_review_sent(user.id, to_local(now, user.timezone).date().isoformat())
         return sent
 
+    async def tick_weekly(self) -> int:
+        """Воскресенье вечером: итоги недели. Если сказать нечего — молчим, но день помечаем."""
+        now = utcnow()
+        sent = 0
+        for user in await self._repo.users_with_weekly():
+            if not weekly_due(user, now):
+                continue
+            week = await build_weekly(self._repo, user, now)
+            if not week.is_empty:
+                try:
+                    await self._notifier.send_weekly(user, week)
+                except Exception:
+                    log.exception("failed to send weekly summary to user %s", user.id)
+                    continue
+                sent += 1
+                if context := weekly_context(week, user.timezone):
+                    await self._repo.add_messages(user.id, ("assistant", context), at=now)
+            await self._repo.mark_weekly_sent(user.id, to_local(now, user.timezone).date().isoformat())
+        return sent
+
     async def tick_dates(self) -> int:
         """Раз в день: дни рождения и годовщины из памяти — за неделю, накануне и в сам день."""
         now = utcnow()
@@ -210,7 +233,7 @@ class ReminderScheduler:
         log.info("reminder scheduler started, poll every %ss", self._poll)
         while True:
             for job in (self.tick_rollover, self.tick, self.tick_events, self.tick_shared, self.tick_digests,
-                        self.tick_dates, self.tick_reviews, self.tick_reflection):
+                        self.tick_dates, self.tick_reviews, self.tick_weekly, self.tick_reflection):
                 try:
                     await job()
                 except Exception:

@@ -14,6 +14,7 @@ from pim.lists.matching import list_icon
 from pim.reminders.dates import UpcomingDate, days_until_text
 from pim.reminders.digest import Digest
 from pim.reminders.review import Review
+from pim.reminders.weekly import Weekly
 
 # Лимит Telegram 4096 символов, оставляем запас на разметку
 MAX_MESSAGE_CHARS = 3800
@@ -65,9 +66,9 @@ def counter_text(name: str, before_title: str, before_due: str, task: Task, tz: 
 
 
 class ReviewAction(CallbackData, prefix="r"):
-    action: str  # done
+    action: str  # done (вечерний разбор) | drop (итоги недели: убрать давно висящее)
     task_id: int = 0
-    number: int = 0  # место строки под заголовком «Не успели» (номеров в сообщении нет)
+    number: int = 0  # место строки под заголовком блока (номеров в сообщении нет)
 
 
 class DateAction(CallbackData, prefix="d"):
@@ -381,15 +382,72 @@ def review_messages(review: Review, tz: str, now: datetime | None = None) -> lis
     return [("\n".join(lines), kb)]
 
 
-def strike_review_line(text: str, number: int) -> str:
-    """Зачеркнуть number-ю строку под заголовком «Не успели» (после ✅ в разборе)."""
+def strike_review_line(text: str, number: int, header_text: str = MOVED_HEADER, mark: str = "✅") -> str:
+    """Зачеркнуть number-ю строку под заголовком блока: «Не успели» (✅ в разборе), «Давно висят» (🗑 в итогах)."""
     lines = text.split("\n")
-    header = next((i for i, line in enumerate(lines) if line.startswith(MOVED_HEADER)), None)
+    header = next((i for i, line in enumerate(lines) if header_text in line), None)
     if header is not None and 0 < number and header + number < len(lines):
         i = header + number
-        if lines[i].startswith("• ") and not lines[i].endswith("✅"):
-            lines[i] = f"<s>{lines[i]}</s> ✅"
+        if lines[i].startswith("• ") and not lines[i].endswith(mark):
+            lines[i] = f"<s>{lines[i]}</s> {mark}"
     return "\n".join(lines)
+
+
+STALLED_HEADER = "Давно висят"
+MAX_WEEK_LINES = 15
+
+
+def _hanging_text(days: int) -> str:
+    if days >= 14:
+        weeks = days // 7
+        return f"висит {weeks} {plural_ru(weeks, 'неделю', 'недели', 'недель')}"
+    return f"висит {days} {plural_ru(days, 'день', 'дня', 'дней')}"
+
+
+def weekly_message(week: Weekly, tz: str, now: datetime | None = None) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Итоги недели: сделано, давно висящее (с кнопками «🗑 название»), планы на 7 дней по дням."""
+    today = to_local(now or utcnow(), tz).date()
+    lines = ["🗓 <b>Итоги недели</b>"]
+    if week.done:
+        lines.append(f"Сделано: {_tasks_word(len(week.done))} 💪")
+        names = list(dict.fromkeys(week.done))  # повторяющиеся — один раз
+        tail = f" и ещё {len(names) - 5}" if len(names) > 5 else ""
+        lines.append("<i>" + html.escape(" · ".join(names[:5])) + tail + "</i>")
+    else:
+        lines.append("За неделю ничего не отмечено сделанным.")
+    kb = None
+    if week.stalled:
+        lines += ["", f"<b>{STALLED_HEADER}</b>"]
+        for s in week.stalled:
+            why = (f"отложено {s.snoozes} {plural_ru(s.snoozes, 'раз', 'раза', 'раз')}" if s.snoozes >= 3
+                   else _hanging_text(s.age_days))
+            lines.append(f"• {html.escape(s.task.title)} · {why}")
+        builder = InlineKeyboardBuilder()
+        for i, s in enumerate(week.stalled, 1):
+            builder.button(text=f"🗑 {short_title(s.task.title)}",
+                           callback_data=ReviewAction(action="drop", task_id=s.task.id, number=i))
+        builder.adjust(1)
+        kb = builder.as_markup()
+    entries: list[tuple[datetime, str]] = [(o.start, f"<b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}")
+                                           for o in week.events]
+    entries += [(t.due_at, f"<b>{to_local(t.due_at, tz):%H:%M}</b>  {html.escape(t.title)}") for t in week.tasks]
+    entries += [(datetime.combine(u.occurs, datetime.min.time(), tzinfo=to_local(now or utcnow(), tz).tzinfo),
+                 f"🎂 {html.escape(u.memory.content)}") for u in week.dates if u.days > 0]
+    if entries:
+        lines += ["", "<b>На неделе</b>"]
+        entries.sort(key=lambda e: e[0])
+        day = None
+        for at, text in entries[:MAX_WEEK_LINES]:
+            d = to_local(at, tz).date()
+            if d != day:
+                lines.append(f"<i>{day_title(d, today)}</i>")
+                day = d
+            lines.append(text)
+        if len(entries) > MAX_WEEK_LINES:
+            lines.append(f"…и ещё {len(entries) - MAX_WEEK_LINES}")
+    elif not week.stalled:
+        lines += ["", "На следующую неделю пока ничего не запланировано."]
+    return "\n".join(lines), kb
 
 
 def _need_more(have: int, need: int) -> str:

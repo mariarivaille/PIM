@@ -13,7 +13,7 @@ from pim.agent.tools import with_reply
 from pim.telegram.format import md_to_html
 from pim.telegram.cards import delete_message, remember_card, remove_cards
 from pim.config import Settings
-from pim.core.models import utcnow
+from pim.core.models import TaskStatus, utcnow
 from pim.core.repository import Repository
 from pim.core.timeutils import format_local, to_local
 from pim.learning.timing import load_profile
@@ -22,6 +22,7 @@ from pim.reminders.digest import build_digest
 from pim.sharing import negotiation
 from pim.reminders.dates import CONGRATS_OFFSET, GIFT_OFFSET, UpcomingDate, reminder_at
 from pim.reminders.review import evening_review, postpone_to_tomorrow, review_context
+from pim.reminders.weekly import build_weekly, weekly_context
 from pim.stt.base import Transcriber
 from pim.telegram.bot_helpers import INVITE_PREFIX, invite_code
 from pim.telegram.burst import Burster, Incoming
@@ -57,6 +58,8 @@ from pim.telegram.keyboards import (
     memory_list,
     people_text,
     review_messages,
+    STALLED_HEADER,
+    weekly_message,
     strike_review_line,
     task_card,
 )
@@ -144,19 +147,21 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
                                                "присоединяется к PIM по твоему приглашению.")
         digest = f"в {user.digest_time}" if user.digest_time else "выключена"
         review_at = f"в {user.review_time}" if user.review_time else "выключен"
+        weekly_at = f"по воскресеньям в {user.weekly_time}" if user.weekly_time else "выключены"
         await message.answer(
             "Привет! Я PIM. Пиши или наговаривай мне дела — я запишу и напомню.\n"
             "Например: «завтра в 10 позвонить в банк», «каждый вторник в 19 спортзал».\n\n"
             "Запоминаю важное о тебе: сам из разговоров или по просьбе — «запомни, что мама — Ольга, ДР 12 марта». "
             "Посмотреть — /memory, удалить — «удали факт 3».\n\n"
             "/tasks — список дел\n/calendar — календарь: все события\n/lists — списки (покупки, в поездку…)\n"
-            "/digest — сводка на сегодня\n/review — разбор дня: несделанное на завтра\n"
+            "/digest — сводка на сегодня\n/review — разбор дня: несделанное на завтра\n/week — итоги недели\n"
             "/memory — что я о тебе знаю\n/habits — твои привычки по времени\n"
             "/people — близкие: поручения и общие списки\n/invite — пригласить близкого\n"
             "/reset — забыть контекст диалога\n\n"
             f"Часовой пояс: {user.timezone}\nУтренняя сводка: {digest} "
             "(«присылай сводку в 8:30» / «не присылай сводку»)\n"
-            f"Вечерний разбор: {review_at} («разбор в 22:00» / «не нужен вечерний разбор»)",
+            f"Вечерний разбор: {review_at} («разбор в 22:00» / «не нужен вечерний разбор»)\n"
+            f"Итоги недели: {weekly_at} («итоги в 20:00» / «не присылай итоги недели»)",
             reply_markup=main_menu(),
         )
 
@@ -194,6 +199,32 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         rows = [row for row in rows if row]
         kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         await cb.message.edit_text(text, reply_markup=kb)
+
+    @router.callback_query(ReviewAction.filter(F.action == "drop"))
+    async def on_weekly_drop(cb: CallbackQuery, callback_data: ReviewAction):
+        """🗑 в итогах недели: убрать давно висящее дело, зачеркнуть строку и убрать кнопку."""
+        user = await ensure_user(cb)
+        task = await repo.get_task(user.id, callback_data.task_id)
+        if task is None or task.status != TaskStatus.OPEN:
+            await cb.answer("Дела уже нет")
+        else:
+            await repo.cancel_task(user.id, task.id)
+            await cb.answer("🗑 Убрал")
+            await remove_cards(cb.bot, repo, task.id)
+        text = strike_review_line(cb.message.html_text, callback_data.number, STALLED_HEADER, "🗑")
+        rows = [[b for b in row if b.callback_data != cb.data] for row in cb.message.reply_markup.inline_keyboard]
+        rows = [row for row in rows if row]
+        await cb.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None)
+
+    @router.message(Command("week"))
+    async def week(message: Message):
+        user = await ensure_user(message)
+        now = utcnow()
+        w = await build_weekly(repo, user, now)
+        text, kb = weekly_message(w, user.timezone, now)
+        await message.answer(text, reply_markup=kb)
+        if context := weekly_context(w, user.timezone):
+            await repo.add_messages(user.id, ("assistant", context), at=now)
 
     @router.callback_query(DateAction.filter())
     async def on_date_action(cb: CallbackQuery, callback_data: DateAction):

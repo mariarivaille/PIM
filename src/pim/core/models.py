@@ -52,6 +52,9 @@ class User(Base):
     # Локальное время вечернего разбора (автоперенос несделанного на завтра) "HH:MM"; None = выключен
     review_time: Mapped[str | None] = mapped_column(String(5), default="21:00", server_default="21:00")
     last_review_on: Mapped[str | None] = mapped_column(String(10))
+    # Итоги недели по воскресеньям "HH:MM"; None = выключены
+    weekly_time: Mapped[str | None] = mapped_column(String(5), default="19:00", server_default="19:00")
+    last_weekly_on: Mapped[str | None] = mapped_column(String(10))
     # Когда последний раз проверяли важные даты (локальная дата) — раз в день
     last_dates_on: Mapped[str | None] = mapped_column(String(10))
     # Реплики раньше этого момента не попадают в контекст диалога (/reset)

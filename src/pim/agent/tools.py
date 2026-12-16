@@ -6,6 +6,7 @@
 import logging
 import re
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from datetime import date, datetime, time as dt_time, timedelta
 from datetime import timezone as dt_timezone
 from typing import Any, Awaitable, Callable
@@ -30,6 +31,7 @@ from pim.core.timeutils import (
     to_local,
 )
 from pim.learning.timing import TimeProfile
+from pim.core.history import past_items
 from pim.core.text import lead_text
 from pim.core.yearly import about_person_date
 from pim.lists.matching import display_name, match_items, match_list, normalize
@@ -565,6 +567,13 @@ async def set_review_time(ctx: ToolContext, time: str) -> dict:
     return {"review_time": normalized or "off"}
 
 
+async def set_weekly_time(ctx: ToolContext, time: str) -> dict:
+    normalized = _daily_time(time)
+    await ctx.repo.set_weekly_time(ctx.user.id, normalized)
+    ctx.user.weekly_time = normalized
+    return {"weekly_time": normalized or "off", "day": "воскресенье"}
+
+
 # --- память ---
 
 
@@ -902,6 +911,29 @@ async def list_events(ctx: ToolContext, day: str | None = None, date: str | None
                        | ({"location": o.event.location} if o.event.location else {}) for o in occ]}
 
 
+MAX_HISTORY_ITEMS = 30
+
+
+async def find_history(ctx: ToolContext, query: str | None = None, days: int | None = None) -> dict:
+    tz = ctx.user.timezone
+    items = await past_items(ctx.repo, ctx.user, days=int(days or 365), query=query)
+    out = []
+    for i in items[:MAX_HISTORY_ITEMS]:
+        if i.kind == "task":
+            out.append({"done": f"{format_local(i.at, tz)} {i.title}"})
+        else:
+            out.append({"event": event_when(cal.Occurrence(SimpleNamespace(title=i.title, all_day=i.all_day),
+                                                           i.at, i.end), tz)}
+                       | ({"location": i.location} if i.location else {}))
+    result: dict[str, Any] = {"found": len(items), "items": out}
+    if not items:
+        result["note"] = ("ничего не нашлось — скажи об этом; если искал по слову, можно попробовать другое слово "
+                          "или больший период")
+    elif len(items) > len(out):
+        result["note"] = f"показаны последние {len(out)} из {len(items)}"
+    return result
+
+
 async def update_event(ctx: ToolContext, event_id: int, title: str | None = None, day: str | None = None,
                        date: str | None = None, start: str | None = None, end: str | None = None,
                        minutes: int | None = None, all_day: bool | None = None, days: int | None = None,
@@ -1235,6 +1267,16 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                   "required": ["time"]}),
         set_digest_time,
     ),
+    "set_weekly_time": (
+        ToolSpec("set_weekly_time",
+                 "Настроить итоги недели (по воскресеньям: что сделано, что давно висит, планы на неделю): "
+                 "время или выключить.",
+                 {"type": "object",
+                  "properties": {"time": {"type": "string",
+                                          "description": "Локальное время HH:MM, например 19:00, или off чтобы выключить"}},
+                  "required": ["time"]}),
+        set_weekly_time,
+    ),
     "set_review_time": (
         ToolSpec("set_review_time",
                  "Настроить вечерний разбор (несделанное за день бот сам переносит на завтра и присылает итог): время или выключить.",
@@ -1439,6 +1481,19 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                      "day": _EV_DAY, "date": _EV_DATE,
                      "days": {"type": "integer", "description": "Сколько дней показать, по умолчанию 7"}}}),
         list_events,
+    ),
+    "find_history": (
+        ToolSpec("find_history", "История: что пользователь уже сделал (закрытые дела) и где был (прошедшие события "
+                 "календаря), новые сверху. «Когда я последний раз была у стоматолога?», «что я сделала за неделю?», "
+                 "«как давно я ходила в зал?». Только прошлое: будущее — list_tasks / list_events.",
+                 {"type": "object",
+                  "properties": {
+                      "query": {"type": "string", "description": "Слово из названия, лучше короткое: «стоматолог», "
+                                "«зал», «маникюр». Без query — всё подряд за период"},
+                      "days": {"type": "integer", "description": "За сколько последних дней искать, по умолчанию 365; "
+                               "«за неделю» — 7, «в этом месяце» — сколько дней прошло с 1-го"},
+                  }}),
+        find_history,
     ),
     "update_event": (
         ToolSpec("update_event", "Изменить событие: время, длительность, место, повтор, напоминание. Что не названо — "

@@ -29,7 +29,7 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg2); color: var(--text);
     font: 16px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
-  body { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+  body { padding: 0 0 calc(90px + env(safe-area-inset-bottom)); }  /* под кнопкой «+» */
   .top { position: sticky; top: 0; z-index: 5; background: var(--bg2); padding: 12px 16px 10px; }
   .hello { font-size: 13px; color: var(--hint); margin: 0 4px 8px; }
   .tabs { display: grid; grid-template-columns: 1.55fr 1.1fr 1fr 1fr; background: color-mix(in srgb, var(--hint) 14%, var(--bg2));
@@ -84,7 +84,7 @@
   .foot { font-size: 13px; color: var(--hint); margin: 10px 4px 0; }
   .err { margin: 40px 20px; text-align: center; color: var(--hint); }
   .hidden { display: none !important; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; margin: 14px 0 0;
+  .seg { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2px; padding: 2px; margin: 14px 0 0;
     background: color-mix(in srgb, var(--hint) 14%, var(--bg2)); border-radius: 9px; }
   .seg button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; padding: 5px 14px;
     border-radius: 7px; cursor: pointer; }
@@ -103,6 +103,42 @@
   .kv + .kv::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--sep); }
   .kv .v { color: var(--hint); text-align: right; }
   .kv .v b { color: var(--text); font-weight: 600; }
+  .seg.two { grid-template-columns: 1fr 1fr; }
+  .search { display: block; width: 100%; margin: 14px 0 0; padding: 9px 12px; border: 0; border-radius: 10px;
+    background: var(--section); color: var(--text); font: inherit; outline: none; }
+  .search::placeholder { color: var(--hint); }
+  .row.past .title { color: var(--hint); }
+  .fab { position: fixed; right: 18px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 10; width: 54px; height: 54px;
+    border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-text); font-size: 30px; line-height: 1;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22); cursor: pointer; }
+  .fab:active { transform: scale(.94); }
+  .sheet { position: fixed; inset: 0; z-index: 20; }
+  .sheet-bg { position: absolute; inset: 0; background: rgba(0,0,0,.38); }
+  .sheet-body { position: absolute; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto; background: var(--bg2);
+    border-radius: 16px 16px 0 0; padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0 4px; }
+  .sheet-head b { font-size: 16px; }
+  .sheet-head .linkbtn { margin: 0; font-size: 16px; }
+  .sheet-head .linkbtn.strong { font-weight: 600; }
+  .sheet .card { margin-top: 14px; }
+  .field { display: flex; align-items: center; gap: 12px; padding: 10px 14px; position: relative; min-height: 44px; }
+  .field + .field::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--sep); }
+  .field label { flex: none; }
+  .field input, .field select, .field textarea { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text);
+    font: inherit; outline: none; text-align: right; padding: 0; }
+  .field input[name=title], .field textarea { text-align: left; }
+  .field textarea { resize: none; min-height: 44px; }
+  .field input::placeholder, .field textarea::placeholder { color: var(--hint); }
+  .field select { text-align-last: right; appearance: none; -webkit-appearance: none; color: var(--link); }
+  .field input::-webkit-date-and-time-value { text-align: right; }
+  .field input[type=checkbox] { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
+  .field.wide label { flex: 1; }
+  .sheet .meta.rule { margin: 8px 4px 0; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+  .actions.one { grid-template-columns: 1fr; }
+  .btn { border: 0; border-radius: 12px; padding: 12px; font: inherit; font-weight: 500; background: var(--section);
+    color: var(--link); cursor: pointer; }
+  .btn.danger { color: var(--danger); }
   .skeleton { height: 56px; border-radius: var(--radius); background: var(--section); margin-top: 20px; opacity: .6; }
 </style>
 </head>
@@ -123,6 +159,8 @@
   <section id="memory" class="hidden"></section>
   <div id="error" class="err hidden"></div>
 </main>
+<button id="fab" class="fab" aria-label="Добавить">+</button>
+<div id="sheet" class="sheet hidden"><div class="sheet-bg" data-close></div><form class="sheet-body" id="sheetForm" autocomplete="off"></form></div>
 
 <script>
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -130,9 +168,10 @@ if (tg && tg.initData) { document.documentElement.classList.add("tg"); tg.ready(
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-let state = null, memory = null, habits = null, lists = null, selectedDay = null, tab = "tasks";
+let state = null, memory = null, habits = null, lists = null, history = null, selectedDay = null, tab = "tasks";
+let historyQuery = "", sheet = null;  // sheet: {kind: "task" | "event", id, isNew}
 const SECTIONS = ["tasks", "calendar", "lists", "memory"];
-let planMode = "tasks";  // вкладка «Дела и события»: tasks | events
+let planMode = "tasks";  // вкладка «Дела и события»: tasks | events | done
 try { planMode = localStorage.getItem("planMode") || "tasks"; } catch (e) {}
 
 async function api(path, options = {}) {
@@ -184,8 +223,38 @@ function taskRow(t) {
 function renderTasks() {
   const el = $("#tasks");
   const seg = `<div class="seg"><button data-mode="tasks" class="${planMode === "tasks" ? "on" : ""}">Дела${state.tasks.length ? " · " + state.tasks.length : ""}</button>` +
-    `<button data-mode="events" class="${planMode === "events" ? "on" : ""}">События</button></div>`;
+    `<button data-mode="events" class="${planMode === "events" ? "on" : ""}">События</button>` +
+    `<button data-mode="done" class="${planMode === "done" ? "on" : ""}">Сделано</button></div>`;
+  if (planMode === "done") {
+    el.innerHTML = seg + `<input class="search" id="historySearch" type="search" placeholder="Поиск: стоматолог, зал…" value="${esc(historyQuery)}" enterkeyhint="search">` +
+      `<div id="historyItems">${history ? historyList() : '<div class="skeleton"></div>'}</div>`;
+    if (!history) loadHistory();
+    return;
+  }
   el.innerHTML = seg + (planMode === "events" ? eventsList() : tasksList());
+}
+
+/* ---------- Сделано ---------- */
+function stems(q) {
+  // как matches на сервере: каждое слово запроса — по основе («стоматолога» найдёт «Стоматолог»)
+  return (q.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || []).filter((w) => w.length >= 3)
+    .map((w) => w.length <= 4 ? w : w.slice(0, Math.max(4, w.length - 2)));
+}
+function historyList() {
+  const st = stems(historyQuery);
+  const hit = (title) => { const words = title.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
+    return st.every((s) => words.some((w) => w.startsWith(s))); };
+  const days = history.days.map((d) => ({...d, items: d.items.filter((i) => hit(i.title))})).filter((d) => d.items.length);
+  if (!days.length) return `<div class="empty"><span class="big">${st.length ? "🔍" : "🌱"}</span>${st.length ? "Ничего не нашлось" : "Пока ничего не сделано"}</div>`;
+  return days.map((d) => `<h2>${esc(d.title)}</h2><div class="card">${d.items.map((i) => `<div class="row past">
+      <div class="time"><b>${i.time === "Весь день" ? "весь" : esc(i.time)}</b>${i.time === "Весь день" ? "день" : ""}</div>
+      <div class="body ${i.kind === "event" ? "ev" : ""}"><div class="title">${i.kind === "task" ? "✓ " : ""}${esc(i.title)}</div>
+        ${i.location ? `<div class="meta">📍 ${esc(i.location)}</div>` : ""}</div></div>`).join("")}</div>`).join("") +
+    `<div class="foot">За последние ${history.days_back} дней</div>`;
+}
+async function loadHistory() {
+  try { history = await api("/api/history"); if (planMode === "done") $("#historyItems").innerHTML = historyList(); }
+  catch (e) { alertMsg(e.message); }
 }
 
 function tasksList() {
@@ -204,18 +273,6 @@ async function completeTask(id, row) {
     row.classList.add("gone");
     setTimeout(load, 280);
   } catch (e) { check.classList.remove("done"); alertMsg(e.message); }
-}
-
-async function taskMenu(id) {
-  const t = state.tasks.find((x) => x.id === id);
-  if (!t) return;
-  const choice = await ask(`«${t.title}»${t.due ? "\n" + t.due : ""}`,
-    [{id: "done", type: "default", text: "Сделано"}, {id: "cancel", type: "destructive", text: "Удалить"}]);
-  if (choice === "done") completeTask(id, document.querySelector(`[data-task="${id}"]`));
-  if (choice === "cancel") {
-    try { await api(`/api/tasks/${id}/cancel`, {method: "POST"}); haptic("warning"); load(); }
-    catch (e) { alertMsg(e.message); }
-  }
 }
 
 /* ---------- Календарь ---------- */
@@ -280,15 +337,127 @@ function dayTitle(iso) {
 }
 function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
 
-async function eventMenu(id) {
-  const item = [...state.days.flatMap((d) => d.items), ...state.periods, ...state.recurring].find((i) => i.id === id && (i.kind === "event" || !i.kind));
-  const name = item ? item.title : "событие";
-  const choice = await ask(`Удалить «${name}» из календаря?${item && item.rule ? "\nУдалятся все повторы." : ""}`,
+/* ---------- Форма дела и события ---------- */
+const MIN_LABELS = [[15, "за 15 мин"], [30, "за 30 мин"], [45, "за 45 мин"], [60, "за 1 ч"], [90, "за 1 ч 30 мин"],
+  [120, "за 2 ч"], [180, "за 3 ч"], [1440, "за день"]];
+function leadLabel(m) {
+  const known = MIN_LABELS.find(([v]) => v === m); if (known) return known[1];
+  if (m % 1440 === 0) return `за ${m / 1440} ${plural(m / 1440, "день", "дня", "дней")}`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  return "за " + [h ? h + " ч" : "", mm ? mm + " мин" : ""].filter(Boolean).join(" ");
+}
+function remindOptions(current, kind, allDay) {
+  const opts = kind === "task" ? [[0, "в момент дела"]] : [["", "не напоминать"], [0, allDay ? "в тот же день" : "в начале"]];
+  opts.push(...MIN_LABELS);
+  if (current !== null && current !== "" && !opts.some(([v]) => v === current)) opts.push([current, leadLabel(current)]);
+  const cur = current === null ? "" : current;
+  return opts.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${t}</option>`).join("");
+}
+const field = (label, input, cls = "") => `<div class="field ${cls}"><label>${label}</label>${input}</div>`;
+function isoDate(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function nextHour(plus = 0) { const d = new Date(); return `${String((d.getHours() + 1 + plus) % 24).padStart(2, "0")}:00`; }
+
+function taskForm(d) {
+  return `<div class="card"><div class="field"><input name="title" placeholder="Что сделать" value="${esc(d.title)}" maxlength="500" required></div></div>
+    <div class="card">
+      ${field("Дата", `<input type="date" name="date" value="${d.date || ""}">`)}
+      ${field("Время", `<input type="time" name="time" value="${d.time || ""}">`)}
+      ${field("Напомнить", `<select name="remind_before">${remindOptions(d.remind_before, "task")}</select>`)}
+    </div>
+    ${d.rule ? `<div class="meta rule">🔁 ${esc(d.rule)}</div>` : ""}
+    <div class="card"><div class="field"><textarea name="notes" rows="2" placeholder="Заметка">${esc(d.notes)}</textarea></div></div>`;
+}
+
+function eventForm(d) {
+  return `<div class="card"><div class="field"><input name="title" placeholder="Название" value="${esc(d.title)}" maxlength="500" required></div></div>
+    <div class="card">
+      ${field("Весь день", `<input type="checkbox" name="all_day" ${d.all_day ? "checked" : ""}>`, "wide")}
+      ${field(d.all_day ? "С" : "Дата", `<input type="date" name="date" value="${d.date}" required>`, "date-row")}
+      ${field("По", `<input type="date" name="end_date" value="${d.end_date || d.date}">`, "allday " + (d.all_day ? "" : "hidden"))}
+      ${field("Начало", `<input type="time" name="start" value="${d.start || nextHour()}">`, "timed " + (d.all_day ? "hidden" : ""))}
+      ${field("Конец", `<input type="time" name="end" value="${d.end || ""}">`, "timed " + (d.all_day ? "hidden" : ""))}
+      ${field("Напомнить", `<select name="remind_before">${remindOptions(d.remind_before, "event", d.all_day)}</select>`)}
+    </div>
+    ${d.rule ? `<div class="meta rule">🔁 ${esc(d.rule)}</div>` : ""}
+    <div class="card">
+      <div class="field"><input name="location" placeholder="Место" value="${esc(d.location)}" maxlength="300" style="text-align:left"></div>
+      <div class="field"><textarea name="notes" rows="2" placeholder="Заметка">${esc(d.notes)}</textarea></div>
+    </div>`;
+}
+
+function blankTask(title = "") { return {title, date: null, time: null, remind_before: 0, notes: "", rule: null}; }
+function blankEvent(day, title = "") {
+  return {title, all_day: false, date: day || state.user.today, end_date: null, start: nextHour(), end: nextHour(1),
+    location: "", notes: "", remind_before: 0, rule: null};
+}
+
+function renderSheet(d) {
+  const {kind, id, isNew} = sheet;
+  const title = isNew ? (kind === "task" ? "Новое дело" : "Новое событие") : (kind === "task" ? "Дело" : "Событие");
+  const switcher = isNew ? `<div class="seg two"><button type="button" data-kind="task" class="${kind === "task" ? "on" : ""}">Дело</button>` +
+    `<button type="button" data-kind="event" class="${kind === "event" ? "on" : ""}">Событие</button></div>` : "";
+  const actions = isNew ? "" : kind === "task"
+    ? `<div class="actions"><button type="button" class="btn" data-sheet-done>✓ Сделано</button><button type="button" class="btn danger" data-sheet-delete>Удалить</button></div>`
+    : `<div class="actions one"><button type="button" class="btn danger" data-sheet-delete>Удалить${d.rule ? " все повторы" : ""}</button></div>`;
+  $("#sheetForm").innerHTML = `<div class="sheet-head"><button type="button" class="linkbtn" data-close>Отмена</button><b>${title}</b>` +
+    `<button type="submit" class="linkbtn strong">Готово</button></div>` + switcher + (kind === "task" ? taskForm(d) : eventForm(d)) + actions;
+  $("#sheet").classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+  try { tg.BackButton.show(); } catch (e) {}
+  if (isNew) setTimeout(() => { const t = $("#sheetForm [name=title]"); if (t) t.focus(); }, 50);
+}
+
+async function openSheet(kind, id, day) {
+  sheet = {kind, id, isNew: !id, day};
+  try {
+    const d = id ? await api(`/api/${kind === "task" ? "tasks" : "events"}/${id}`) : kind === "task" ? blankTask() : blankEvent(day);
+    renderSheet(d);
+  } catch (e) { sheet = null; alertMsg(e.message); load(); }
+}
+
+function closeSheet() {
+  sheet = null; $("#sheet").classList.add("hidden"); $("#sheetForm").innerHTML = "";
+  document.body.style.overflow = "";
+  try { tg.BackButton.hide(); } catch (e) {}
+}
+try { tg.BackButton.onClick(closeSheet); } catch (e) {}
+
+function sheetBody(form) {
+  const v = (n) => form.elements[n] ? form.elements[n].value.trim() : "";
+  if (sheet.kind === "task")
+    return {title: v("title"), date: v("date") || null, time: v("time") || null, remind_before: +v("remind_before") || 0, notes: v("notes")};
+  const allDay = form.elements.all_day.checked, remind = v("remind_before");
+  return {title: v("title"), all_day: allDay, date: v("date"), end_date: allDay ? v("end_date") || null : null,
+    start: allDay ? null : v("start") || null, end: allDay ? null : v("end") || null, location: v("location"), notes: v("notes"),
+    remind_before: remind === "" ? null : +remind};
+}
+
+async function submitSheet(form) {
+  const path = `/api/${sheet.kind === "task" ? "tasks" : "events"}` + (sheet.isNew ? "" : `/${sheet.id}`);
+  try {
+    await api(path, {method: sheet.isNew ? "POST" : "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify(sheetBody(form))});
+    haptic("success"); closeSheet(); load();
+  } catch (e) { haptic("error"); alertMsg(e.message); }
+}
+
+async function sheetDelete() {
+  const {kind, id} = sheet;
+  const form = $("#sheetForm"), name = form.elements.title.value.trim();
+  const choice = await ask(kind === "task" ? `Удалить «${name}»?` : `Удалить «${name}» из календаря?`,
     [{id: "delete", type: "destructive", text: "Удалить"}]);
-  if (choice === "delete") {
-    try { await api(`/api/events/${id}`, {method: "DELETE"}); haptic("warning"); load(); }
-    catch (e) { alertMsg(e.message); }
-  }
+  if (choice !== "delete") return;
+  try {
+    await api(kind === "task" ? `/api/tasks/${id}/cancel` : `/api/events/${id}`, {method: kind === "task" ? "POST" : "DELETE"});
+    haptic("warning"); closeSheet(); load();
+  } catch (e) { alertMsg(e.message); }
+}
+
+async function sheetDone() {
+  try {
+    const r = await api(`/api/tasks/${sheet.id}/done`, {method: "POST"});
+    haptic("success"); closeSheet(); load();
+    if (r.next) alertMsg("Следующий раз — " + r.next);
+  } catch (e) { alertMsg(e.message); }
 }
 
 /* ---------- Списки ---------- */
@@ -358,6 +527,7 @@ async function load() {
   try {
     state = await api("/api/state");
     $("#hello").textContent = state.user.name ? `Привет, ${state.user.name.split(" ")[0]}!` : "PIM";
+    history = null;  // «Сделано» перечитается при показе — после изменений там может быть новое
     renderTasks(); renderCalendar();
   } catch (e) {
     showError(e.status === 401 ? "Открой PIM из Telegram — через кнопку меню в чате с ботом."
@@ -376,12 +546,31 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
   tab = b.dataset.tab;
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
   for (const s of SECTIONS) $("#" + s).classList.toggle("hidden", s !== tab);
+  $("#fab").classList.toggle("hidden", tab !== "tasks" && tab !== "calendar");
   if (tab === "memory" && !memory) loadMemory();
   if (tab === "lists" && !lists) loadLists();
   try { tg.HapticFeedback.selectionChanged(); } catch (err) {}
 });
 
 document.addEventListener("click", (e) => {
+  if (sheet) {
+    if (e.target.closest("[data-close]")) { closeSheet(); return; }
+    const k = e.target.closest("[data-kind]");
+    if (k && sheet.isNew && k.dataset.kind !== sheet.kind) {
+      const title = $("#sheetForm").elements.title.value;
+      sheet.kind = k.dataset.kind;
+      renderSheet(sheet.kind === "task" ? blankTask(title) : blankEvent(sheet.day, title));
+      try { tg.HapticFeedback.selectionChanged(); } catch (err) {}
+      return;
+    }
+    if (e.target.closest("[data-sheet-delete]")) { sheetDelete(); return; }
+    if (e.target.closest("[data-sheet-done]")) { sheetDone(); return; }
+    return;
+  }
+  if (e.target.closest("#fab")) {
+    const kind = tab === "calendar" || planMode === "events" ? "event" : "task";
+    openSheet(kind, null, tab === "calendar" ? selectedDay : null); return;
+  }
   const done = e.target.closest("[data-done]");
   if (done) { e.stopPropagation(); completeTask(+done.dataset.done, done.closest(".row")); return; }
   const mode = e.target.closest("[data-mode]");
@@ -400,14 +589,35 @@ document.addEventListener("click", (e) => {
   const day = e.target.closest("[data-day]");
   if (day) { selectedDay = day.dataset.day; renderCalendar(); try { tg.HapticFeedback.selectionChanged(); } catch (err) {} return; }
   const task = e.target.closest("[data-task]");
-  if (task) { taskMenu(+task.dataset.task); return; }
+  if (task) { openSheet("task", +task.dataset.task); return; }
   const ev = e.target.closest("[data-event]");
-  if (ev) { eventMenu(+ev.dataset.event); return; }
+  if (ev) { openSheet("event", +ev.dataset.event); return; }
   const mem = e.target.closest("[data-memory]");
   if (mem) { memoryMenu(+mem.dataset.memory); return; }
 });
 
+document.addEventListener("change", (e) => {
+  if (e.target.name === "all_day" && sheet) {
+    const on = e.target.checked, f = $("#sheetForm");
+    f.querySelectorAll(".timed").forEach((x) => x.classList.toggle("hidden", on));
+    f.querySelectorAll(".allday").forEach((x) => x.classList.toggle("hidden", !on));
+    f.querySelector(".date-row label").textContent = on ? "С" : "Дата";
+    if (on && !f.elements.end_date.value) f.elements.end_date.value = f.elements.date.value;
+    const zero = f.querySelector('[name=remind_before] option[value="0"]');
+    if (zero) zero.textContent = on ? "в тот же день" : "в начале";
+  }
+  if (e.target.name === "date" && sheet && sheet.kind === "event") {
+    const f = $("#sheetForm");
+    if (f.elements.end_date.value < e.target.value) f.elements.end_date.value = e.target.value;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "historySearch") { historyQuery = e.target.value; if (history) $("#historyItems").innerHTML = historyList(); }
+});
+
 document.addEventListener("submit", (e) => {
+  if (e.target.id === "sheetForm") { e.preventDefault(); if (sheet) submitSheet(e.target); return; }
   const form = e.target.closest("[data-add]"); if (!form) return;
   e.preventDefault();
   const text = form.text.value.trim(); if (!text) return;
@@ -420,7 +630,7 @@ document.addEventListener("submit", (e) => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && state) { load(); if (memory) loadMemory(); if (lists) loadLists(); }
+  if (!document.hidden && state && !sheet) { load(); if (memory) loadMemory(); if (lists) loadLists(); }
 });
 load();
 </script>

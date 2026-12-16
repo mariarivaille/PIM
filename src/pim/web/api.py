@@ -5,15 +5,18 @@
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from zoneinfo import ZoneInfo
 
 from pim.core import calendar as cal
-from pim.core.models import Event, Memory, Task, TaskStatus, User, utcnow
+from pim.core.history import past_items
+from pim.core.models import Event, Memory, Task, TaskEventKind, TaskStatus, User, utcnow
 from pim.core.repository import Repository
 from pim.core.text import event_reminder, task_reminder, useful_note
 from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, to_local
@@ -25,6 +28,7 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 CALENDAR_DAYS = 60
+HISTORY_DAYS = 60
 MEMORY_SECTIONS = [("person", "Люди"), ("routine", "Распорядок и привычки"), ("preference", "Предпочтения"),
                    ("fact", "Прочее")]
 
@@ -106,6 +110,96 @@ def habits_json(p: TimeProfile) -> dict[str, Any]:
         "stats": {"reminders": p.reminders_sent, "snoozed": sum(p.snoozes.values()),
                   "done": p.samples(False) + p.samples(True)},
     }
+
+
+MAX_TITLE = 500
+DEFAULT_TASK_HOUR = 10  # дата без времени
+DEFAULT_EVENT_MINUTES = 60
+
+
+class TaskIn(BaseModel):
+    """Форма дела в Mini App. date/time — локальные «YYYY-MM-DD» / «HH:MM»; без date — без срока."""
+    title: str
+    date: str | None = None
+    time: str | None = None
+    remind_before: int = 0  # минут до дела; 0 — в момент дела
+    notes: str | None = None
+
+
+class EventIn(BaseModel):
+    title: str
+    date: str
+    all_day: bool = False
+    end_date: str | None = None  # весь день: последний день включительно
+    start: str | None = None
+    end: str | None = None
+    location: str | None = None
+    notes: str | None = None
+    remind_before: int | None = None  # None — не напоминать, 0 — в начале
+
+
+def _clean_title(title: str) -> str:
+    title = " ".join(title.split())[:MAX_TITLE]
+    if not title:
+        raise HTTPException(400, "Нужно название")
+    return title[:1].upper() + title[1:]
+
+
+def _local(d: str, t: str | None, tz: str) -> datetime:
+    try:
+        day = date.fromisoformat(d)
+        hm = time.fromisoformat(t) if t else time(DEFAULT_TASK_HOUR)
+    except ValueError as e:
+        raise HTTPException(400, "Не понял дату или время") from e
+    return datetime.combine(day, hm.replace(second=0, microsecond=0), tzinfo=ZoneInfo(tz)).astimezone(timezone.utc)
+
+
+def _task_due(body: TaskIn, tz: str) -> datetime | None:
+    if body.date:
+        return _local(body.date, body.time, tz)
+    if body.time:  # время без даты — ближайшее такое: сегодня или завтра
+        today = to_local(utcnow(), tz).date()
+        due = _local(today.isoformat(), body.time, tz)
+        return due if due > utcnow() else _local((today + timedelta(days=1)).isoformat(), body.time, tz)
+    return None
+
+
+def _event_span(body: EventIn, tz: str) -> tuple[datetime, datetime]:
+    if body.all_day:
+        start = _local(body.date, "00:00", tz)
+        last = _local(body.end_date or body.date, "00:00", tz)
+        if last < start:
+            raise HTTPException(400, "Последний день раньше первого")
+        return start, _local((to_local(last, tz).date() + timedelta(days=1)).isoformat(), "00:00", tz)
+    if not body.start:
+        raise HTTPException(400, "Нужно время начала")
+    start = _local(body.date, body.start, tz)
+    end = _local(body.date, body.end, tz) if body.end else start + timedelta(minutes=DEFAULT_EVENT_MINUTES)
+    if end <= start:
+        raise HTTPException(400, "Конец раньше начала")
+    return start, end
+
+
+def task_form(task: Task, tz: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": task.id, "title": task.title, "notes": useful_note(task.title, task.notes) or "",
+                           "date": None, "time": None, "remind_before": 0,
+                           "rule": cal.rule_text(task.rrule, task.due_at, tz) if task.rrule and task.due_at else None}
+    if task.due_at:
+        local = to_local(task.due_at, tz)
+        out |= {"date": local.date().isoformat(), "time": f"{local:%H:%M}"}
+        if task.remind_at and task.remind_at < task.due_at:
+            out["remind_before"] = int((task.due_at - task.remind_at).total_seconds() // 60)
+    return out
+
+
+def event_form(e: Event, tz: str) -> dict[str, Any]:
+    start, end = to_local(e.starts_at, tz), to_local(e.ends_at, tz)
+    last = (end - timedelta(days=1)).date() if e.all_day else end.date()
+    return {"id": e.id, "title": e.title, "all_day": e.all_day, "date": start.date().isoformat(),
+            "end_date": last.isoformat(), "start": None if e.all_day else f"{start:%H:%M}",
+            "end": None if e.all_day else f"{end:%H:%M}", "location": e.location or "",
+            "notes": useful_note(e.title, e.notes) or "", "remind_before": e.remind_before,
+            "rule": cal.rrule_text(e, tz) if e.rrule else None}
 
 
 def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAPI:
@@ -196,6 +290,22 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             "recurring": recurring,
         }
 
+    @app.get("/api/history")
+    async def history(user: User = Depends(current_user)):
+        """«Сделано»: закрытые дела и прошедшие события за HISTORY_DAYS, по дням, новые сверху."""
+        tz = user.timezone
+        today = to_local(utcnow(), tz).date()
+        days: dict[str, dict] = {}
+        for i in await past_items(repo, user, days=HISTORY_DAYS):
+            d = to_local(i.at, tz).date()
+            entry = days.setdefault(d.isoformat(), {"date": d.isoformat(), "title": day_title(d, today), "items": []})
+            if i.kind == "task":
+                entry["items"].append({"kind": "task", "title": i.title, "time": f"{to_local(i.at, tz):%H:%M}"})
+            else:
+                entry["items"].append({"kind": "event", "title": i.title, "location": i.location,
+                                       "time": "Весь день" if i.all_day else f"{to_local(i.at, tz):%H:%M}"})
+        return {"days_back": HISTORY_DAYS, "days": list(days.values())}
+
     @app.get("/api/memory")
     async def memory(user: User = Depends(current_user)):
         items = await repo.list_memories(user.id)
@@ -231,6 +341,85 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         if event is None:
             raise HTTPException(404, "события уже нет")
         await repo.update_event(user.id, event_id, cancelled=True, next_reminder_at=None)
+        return {"ok": True}
+
+    @app.get("/api/tasks/{task_id}")
+    async def get_task(task_id: int, user: User = Depends(current_user)):
+        task = await repo.get_task(user.id, task_id)
+        if task is None or task.status != TaskStatus.OPEN:
+            raise HTTPException(404, "дело не найдено или уже закрыто")
+        return task_form(task, user.timezone)
+
+    async def save_task(user: User, body: TaskIn, task: Task | None) -> Task:
+        tz = user.timezone
+        due = _task_due(body, tz)
+        due_changed = task is None or due != task.due_at
+        if due and due_changed and due <= utcnow():
+            raise HTTPException(400, "Это время уже прошло")
+        remind_before = max(0, body.remind_before or 0)
+        remind_at = due - timedelta(minutes=remind_before) if due and remind_before else None
+        fields = {"title": _clean_title(body.title), "notes": (body.notes or "").strip() or None}
+        if task is None:
+            task = await repo.create_task(user.id, due_at=due, remind_at=remind_at, **fields)
+        else:
+            if due_changed or remind_at != task.remind_at:
+                fields |= {"due_at": due, "remind_at": remind_at}
+                if due is None:
+                    fields["rrule"] = None  # без срока повторять нечего
+            task = await repo.update_task(user.id, task.id, **fields)
+            if on_task_changed:
+                await on_task_changed(task.id)  # в карточке в чате — старое время
+        if due and due_changed:
+            await repo.log_event(user.id, TaskEventKind.PLANNED, due, task_id=task.id)  # время выбрал сам
+        return task
+
+    @app.post("/api/tasks")
+    async def create_task(body: TaskIn, user: User = Depends(current_user)):
+        task = await save_task(user, body, None)
+        return {"ok": True, "id": task.id}
+
+    @app.patch("/api/tasks/{task_id}")
+    async def edit_task(task_id: int, body: TaskIn, user: User = Depends(current_user)):
+        task = await repo.get_task(user.id, task_id)
+        if task is None or task.status != TaskStatus.OPEN:
+            raise HTTPException(404, "дело не найдено или уже закрыто")
+        await save_task(user, body, task)
+        return {"ok": True}
+
+    @app.get("/api/events/{event_id}")
+    async def get_event(event_id: int, user: User = Depends(current_user)):
+        event = await repo.get_event(user.id, event_id)
+        if event is None:
+            raise HTTPException(404, "события уже нет")
+        return event_form(event, user.timezone)
+
+    async def save_event(user: User, body: EventIn, event: Event | None) -> Event:
+        tz = user.timezone
+        start, end = _event_span(body, tz)
+        remind = body.remind_before if body.remind_before is None or body.remind_before >= 0 else None
+        fields = {"title": _clean_title(body.title), "starts_at": start, "ends_at": end, "all_day": body.all_day,
+                  "location": (body.location or "").strip()[:300] or None,
+                  "notes": (body.notes or "").strip() or None, "remind_before": remind}
+        if event is None:
+            if end <= utcnow():
+                raise HTTPException(400, "Это время уже прошло")
+            event = await repo.create_event(user.id, **fields)
+        else:
+            event = await repo.update_event(user.id, event.id, **fields)
+        now = utcnow()
+        return await repo.update_event(user.id, event.id, next_reminder_at=cal.next_reminder(event, now, tz, now))
+
+    @app.post("/api/events")
+    async def create_event(body: EventIn, user: User = Depends(current_user)):
+        event = await save_event(user, body, None)
+        return {"ok": True, "id": event.id}
+
+    @app.patch("/api/events/{event_id}")
+    async def edit_event(event_id: int, body: EventIn, user: User = Depends(current_user)):
+        event = await repo.get_event(user.id, event_id)
+        if event is None:
+            raise HTTPException(404, "события уже нет")
+        await save_event(user, body, event)
         return {"ok": True}
 
     @app.get("/api/habits")

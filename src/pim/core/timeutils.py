@@ -13,8 +13,9 @@ MONTHS_GEN = ["января", "февраля", "марта", "апреля", "�
 
 def day_title(d: date, today: date) -> str:
     """Заголовок дня в списках: «Сегодня, 17 декабря», «Завтра, 18 декабря», «Суббота, 19 декабря»."""
-    name = "Сегодня" if d == today else "Завтра" if d == today + timedelta(days=1) else WEEKDAYS_FULL[d.weekday()]
-    year = f" {d.year}" if d.year != today.year and (d - today).days > 60 else ""
+    names = {today: "Сегодня", today + timedelta(days=1): "Завтра", today - timedelta(days=1): "Вчера"}
+    name = names.get(d) or WEEKDAYS_FULL[d.weekday()]
+    year = f" {d.year}" if d.year != today.year and abs((d - today).days) > 60 else ""
     return f"{name}, {d.day} {MONTHS_GEN[d.month - 1]}{year}"
 
 

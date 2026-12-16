@@ -14,6 +14,7 @@ from pim.core.repository import Repository
 from pim.reminders.digest import Digest
 from pim.reminders.dates import UpcomingDate
 from pim.reminders.review import Review
+from pim.reminders.weekly import Weekly
 from pim.stt.base import Transcriber
 from pim.telegram.bot_helpers import invite_code
 from pim.telegram.cards import remember_card, remove_cards
@@ -30,6 +31,7 @@ from pim.telegram.keyboards import (
     format_digest,
     reminder_kb,
     review_messages,
+    weekly_message,
     task_card,
 )
 
@@ -104,6 +106,10 @@ class TelegramNotifier:
         await self._bot.send_message(recipient.chat_id, list_additions_text(lst, adder_name, items),
                                      reply_markup=open_list_kb(lst))
 
+    async def send_weekly(self, user: User, week: Weekly) -> None:
+        text, kb = weekly_message(week, user.timezone)
+        await self._bot.send_message(user.chat_id, text, reply_markup=kb)
+
     async def send_review(self, user: User, review: Review) -> None:
         for text, kb in review_messages(review, user.timezone):
             await self._bot.send_message(user.chat_id, text, reply_markup=kb)
@@ -118,6 +124,7 @@ COMMANDS = [
     BotCommand(command="lists", description="Списки: покупки, в поездку…"),
     BotCommand(command="digest", description="План на сегодня"),
     BotCommand(command="review", description="Разбор дня: несделанное — на завтра"),
+    BotCommand(command="week", description="Итоги недели"),
     BotCommand(command="memory", description="Что я о тебе знаю"),
     BotCommand(command="habits", description="Твои привычки по времени"),
     BotCommand(command="people", description="Близкие: поручения и общие списки"),

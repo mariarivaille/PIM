@@ -95,6 +95,22 @@ class Repository:
             if user:
                 user.review_time = value
 
+    async def set_weekly_time(self, user_id: int, value: str | None) -> None:
+        async with self._sm() as s, s.begin():
+            user = await s.get(User, user_id)
+            if user:
+                user.weekly_time = value
+
+    async def users_with_weekly(self) -> list[User]:
+        async with self._sm() as s:
+            return list(await s.scalars(select(User).where(User.weekly_time.is_not(None))))
+
+    async def mark_weekly_sent(self, user_id: int, local_date: str) -> None:
+        async with self._sm() as s, s.begin():
+            user = await s.get(User, user_id)
+            if user:
+                user.last_weekly_on = local_date
+
     async def users_with_review(self) -> list[User]:
         async with self._sm() as s:
             return list(await s.scalars(select(User).where(User.review_time.is_not(None))))
@@ -784,6 +800,18 @@ class Repository:
             return list(await s.scalars(
                 select(TaskEvent).where(TaskEvent.user_id == user_id, TaskEvent.at >= since).order_by(TaskEvent.at)
             ))
+
+    async def done_history(self, user_id: int, since: datetime, until: datetime) -> list[tuple[str, datetime]]:
+        """Что пользователь отмечал сделанным: (название, когда) из журнала — так видны и разы повторяющихся
+        дел (у них статус не меняется, переезжает срок). Новые сверху."""
+        async with self._sm() as s:
+            res = await s.execute(
+                select(Task.title, TaskEvent.at).join(Task, Task.id == TaskEvent.task_id)
+                .where(TaskEvent.user_id == user_id, Task.user_id == user_id, TaskEvent.kind == TaskEventKind.DONE,
+                       TaskEvent.at >= since, TaskEvent.at < until)
+                .order_by(TaskEvent.at.desc())
+            )
+            return [(title, at) for title, at in res.all()]
 
     async def overdue_tasks(self, before: datetime) -> list[tuple[Task, User]]:
         """Открытые дела всех пользователей со сроком раньше before (для переноса с прошедших дней)."""

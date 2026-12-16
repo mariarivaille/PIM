@@ -1,12 +1,12 @@
 import json
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from pim.core.models import utcnow
-from pim.core.timeutils import parse_local
+from pim.core.timeutils import parse_local, to_local
 from pim.web.api import create_app
 from pim.web.auth import InvalidInitData, sign_init_data, validate_init_data
 
@@ -149,3 +149,64 @@ async def test_reminders_in_app(client, repo, user):
     items = {i["title"]: i for d in data["days"] for i in d["items"]}
     assert items["Маникюр"]["remind"].startswith("за 45 мин") and items["Врач"]["remind"] == "в начале"
     assert data["tasks"][0]["remind"].startswith("за 45 мин")
+
+
+async def test_create_and_edit_task_in_app(client, repo, user):
+    h = auth(user.id)
+    tomorrow = (to_local(utcnow(), user.timezone).date() + timedelta(days=1)).isoformat()
+    r = client.post("/api/tasks", headers=h, json={"title": "  маникюр ", "date": tomorrow, "time": "12:00",
+                                                    "remind_before": 45, "notes": "взять карту"})
+    assert r.status_code == 200
+    task = await repo.get_task(user.id, r.json()["id"])
+    assert task.title == "Маникюр" and task.due_at - task.remind_at == timedelta(minutes=45)
+    form = client.get(f"/api/tasks/{task.id}", headers=h).json()
+    assert form == {"id": task.id, "title": "Маникюр", "notes": "взять карту", "date": tomorrow, "time": "12:00",
+                    "remind_before": 45, "rule": None}
+    assert client.patch(f"/api/tasks/{task.id}", headers=h,
+                        json={**form, "time": "15:30", "remind_before": 0}).status_code == 200
+    task = await repo.get_task(user.id, task.id)
+    assert f"{to_local(task.due_at, user.timezone):%H:%M}" == "15:30" and task.remind_at is None
+    assert client.changed == [task.id]  # карточку в чате со старым временем убрали
+    events = await repo.task_events(user.id, utcnow() - timedelta(hours=1))
+    assert [e.kind for e in events] == ["planned", "planned"]  # время выбрала сама — учит умное время
+
+    assert client.patch(f"/api/tasks/{task.id}", headers=h, json={"title": "Маникюр"}).status_code == 200
+    assert (await repo.get_task(user.id, task.id)).due_at is None  # дату стёрли — без срока
+    past = client.post("/api/tasks", headers=h, json={"title": "x", "date": "2020-01-01", "time": "10:00"})
+    assert past.status_code == 400 and "прошло" in past.json()["detail"]
+    assert client.post("/api/tasks", headers=h, json={"title": "   "}).status_code == 400
+    assert client.post("/api/tasks", headers=h, json={"title": "Без срока"}).status_code == 200
+
+
+async def test_create_and_edit_event_in_app(client, repo, user):
+    h = auth(user.id)
+    day = (to_local(utcnow(), user.timezone).date() + timedelta(days=2)).isoformat()
+    r = client.post("/api/events", headers=h, json={"title": "врач", "date": day, "start": "09:00", "end": "10:30",
+                                                     "location": "Ленина 5", "remind_before": 60})
+    event = await repo.get_event(user.id, r.json()["id"])
+    assert event.ends_at - event.starts_at == timedelta(minutes=90)
+    assert event.next_reminder_at == event.starts_at - timedelta(hours=1)
+    form = client.get(f"/api/events/{event.id}", headers=h).json()
+    assert form["start"] == "09:00" and form["end"] == "10:30" and form["remind_before"] == 60
+    form |= {"all_day": True, "end_date": (date.fromisoformat(day) + timedelta(days=2)).isoformat(),
+             "remind_before": None}
+    assert client.patch(f"/api/events/{event.id}", headers=h, json=form).status_code == 200
+    event = await repo.get_event(user.id, event.id)
+    assert event.all_day and event.ends_at - event.starts_at == timedelta(days=3) and event.next_reminder_at is None
+    assert client.get(f"/api/events/{event.id}", headers=h).json()["end_date"] == form["end_date"]
+    bad = client.post("/api/events", headers=h, json={"title": "x", "date": day, "start": "11:00", "end": "10:00"})
+    assert bad.status_code == 400
+    assert client.get("/api/events/9999", headers=h).status_code == 404
+
+
+async def test_history_in_app(client, repo, user):
+    now = utcnow()
+    task = await repo.create_task(user.id, "Сдать анализы", due_at=now - timedelta(minutes=30))
+    await repo.complete_task(user.id, task.id, user.timezone)
+    yesterday = to_local(now, user.timezone).replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    await repo.create_event(user.id, title="Стоматолог", starts_at=yesterday, ends_at=yesterday + timedelta(hours=1))
+    data = client.get("/api/history", headers=auth(user.id)).json()
+    assert [d["title"].split(",")[0] for d in data["days"]] == ["Сегодня", "Вчера"]
+    assert data["days"][0]["items"][0]["title"] == "Сдать анализы"
+    assert data["days"][1]["items"][0] == {"kind": "event", "title": "Стоматолог", "location": None,
+                                           "time": "12:00"}
