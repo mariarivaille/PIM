@@ -113,3 +113,27 @@ async def test_cannot_touch_other_users_data(client, repo, user):
     data = client.get("/api/state", headers=auth(user.id)).json()
     assert data["tasks"] == [] and data["days"] == []
     assert len(await repo.list_open_tasks(other.id)) == 1
+
+
+async def test_lists_and_habits(client, repo, user):
+    lst = await repo.create_list(user.id, "Покупки")
+    (milk,) = await repo.add_items(lst.id, ["молоко"])
+    data = client.get("/api/lists", headers=auth(user.id)).json()
+    assert data["lists"][0]["icon"] == "🛒" and data["lists"][0]["items"][0]["text"] == "молоко"
+
+    data = client.post(f"/api/lists/{lst.id}/items", json={"text": "  хлеб "}, headers=auth(user.id)).json()
+    client.post(f"/api/lists/{lst.id}/items", json={"text": "Хлеб"}, headers=auth(user.id))  # дубль не добавится
+    data = client.post(f"/api/lists/items/{milk.id}/toggle", headers=auth(user.id)).json()
+    assert [(i["text"], i["done"]) for i in data["lists"][0]["items"]] == [("хлеб", False), ("молоко", True)]
+    data = client.post(f"/api/lists/{lst.id}/clear", headers=auth(user.id)).json()
+    assert [i["text"] for i in data["lists"][0]["items"]] == ["хлеб"]
+
+    habits = client.get("/api/habits", headers=auth(user.id)).json()
+    assert habits["hours"][0]["title"] == "Будни" and "мало данных" in habits["hours"][0]["hint"]
+
+    other = await repo.get_or_create_user(2, 200, TZ)
+    foreign = await repo.create_list(other.id, "Чужое")
+    (item,) = await repo.add_items(foreign.id, ["секрет"])
+    assert client.post(f"/api/lists/items/{item.id}/toggle", headers=auth(user.id)).status_code == 404
+    assert client.post(f"/api/lists/{foreign.id}/items", json={"text": "x"}, headers=auth(user.id)).status_code == 404
+    assert client.post(f"/api/lists/{foreign.id}/clear", headers=auth(user.id)).status_code == 404

@@ -40,6 +40,16 @@ def display_name(name: str) -> str:
     return clean[:1].upper() + clean[1:]
 
 
+LIST_ICONS = [(("покуп", "продукт", "магаз"), "🛒"), (("поезд", "отпуск", "путеш", "дорог"), "🧳"),
+              (("фильм", "кино", "сериал"), "🎬"), (("подар",), "🎁"), (("книг", "почитат"), "📚")]
+
+
+def list_icon(name: str) -> str:
+    """Иконка списка по названию — одна и та же в чате и в Mini App."""
+    n = normalize(name)
+    return next((icon for keys, icon in LIST_ICONS if any(n.startswith(k) or f" {k}" in f" {n}" for k in keys)), "📋")
+
+
 def match_list(lists: Sequence[N], name: str) -> N | None:
     """Точное совпадение после нормализации, иначе — единственный список с той же основой слова."""
     target = normalize(name)

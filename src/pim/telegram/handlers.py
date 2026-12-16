@@ -27,6 +27,7 @@ from pim.telegram.bot_helpers import INVITE_PREFIX, invite_code
 from pim.telegram.burst import Burster, Incoming
 from pim.telegram.keyboards import (
     CALENDAR_BUTTON,
+    LISTS_BUTTON,
     MY_TASKS_BUTTON,
     EventAction,
     calendar_text,
@@ -254,10 +255,12 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         await message.answer(people_text(await repo.connections(user.id)))
 
     @router.message(Command("lists"))
+    @router.message(F.text == LISTS_BUTTON)
     async def lists(message: Message):
         user = await ensure_user(message)
         text, kb = lists_menu(await repo.user_lists(user.id), await repo.shared_list_ids(user.id))
-        await message.answer(text, reply_markup=kb)
+        # без инлайн-кнопок (списков нет) заодно обновим нижние кнопки — у старых чатов там ещё две
+        await message.answer(text, reply_markup=kb or main_menu())
 
     async def show_list_card(message: Message, user, list_id: int):
         lst = await repo.get_list(user.id, list_id)

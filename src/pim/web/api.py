@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 
 from pim.agent.tools import lead_text
@@ -18,6 +18,8 @@ from pim.core.models import Event, Memory, Task, TaskStatus, User, utcnow
 from pim.core.repository import Repository
 from pim.core.text import useful_note
 from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, to_local
+from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile, load_profile
+from pim.lists.matching import list_icon, normalize
 from pim.web.auth import InvalidInitData, validate_init_data
 
 log = logging.getLogger(__name__)
@@ -90,6 +92,32 @@ def _all_day_count(e: Event, tz: str) -> int:
 def memory_json(m: Memory, tz: str) -> dict[str, Any]:
     return {"id": m.id, "number": m.number, "kind": str(m.kind.value if hasattr(m.kind, "value") else m.kind),
             "content": m.content, "until": format_local(m.expires_at, tz) if m.expires_at else None}
+
+
+MAX_ITEM_CHARS = 200
+
+
+def habits_json(p: TimeProfile) -> dict[str, Any]:
+    """То же, что /habits в чате, — по пунктам для экрана «Привычки»."""
+    def hour_row(weekend: bool) -> dict:
+        hour, samples = p.preferred_hour(weekend), p.samples(weekend)
+        return {"title": "Выходные" if weekend else "Будни",
+                "value": f"около {hour}:00" if hour is not None else None,
+                "hint": None if hour is not None else f"пока мало данных: {samples} из {MIN_HOUR_SAMPLES}"}
+
+    snooze = p.usual_snooze
+    snooze_text = None if snooze is None else "на завтра" if snooze >= 24 * 60 else \
+        f"на {snooze // 60} ч" if snooze >= 60 else f"на {snooze} мин"
+    return {
+        "window_days": WINDOW_DAYS,
+        "hours": [hour_row(False), hour_row(True)],
+        "bad_hours": [f"{h}:00" for h in p.bad_hours],
+        "snooze": snooze_text,
+        "snooze_hint": None if snooze is not None else
+        f"пока мало данных: {max(p.snoozes.values(), default=0)} из {MIN_SNOOZE_SAMPLES}",
+        "stats": {"reminders": p.reminders_sent, "snoozed": sum(p.snoozes.values()),
+                  "done": p.samples(False) + p.samples(True)},
+    }
 
 
 def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAPI:
@@ -215,6 +243,52 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             raise HTTPException(404, "события уже нет")
         await repo.update_event(user.id, event_id, cancelled=True, next_reminder_at=None)
         return {"ok": True}
+
+    @app.get("/api/habits")
+    async def habits(user: User = Depends(current_user)):
+        return habits_json(await load_profile(repo, user))
+
+    async def lists_payload(user: User) -> dict:
+        shared = await repo.shared_list_ids(user.id)
+        out = []
+        for lst, open_, total in await repo.user_lists(user.id):
+            items = await repo.list_items(lst.id)
+            out.append({"id": lst.id, "name": lst.name, "icon": list_icon(lst.name), "shared": lst.id in shared,
+                        "mine": lst.user_id == user.id, "open": open_, "total": total,
+                        "items": [{"id": i.id, "text": i.text, "done": i.done} for i in items]})
+        return {"lists": out}
+
+    @app.get("/api/lists")
+    async def lists(user: User = Depends(current_user)):
+        return await lists_payload(user)
+
+    @app.post("/api/lists/items/{item_id}/toggle")
+    async def toggle_item(item_id: int, user: User = Depends(current_user)):
+        if await repo.toggle_item(user.id, item_id) is None:
+            raise HTTPException(404, "этого пункта уже нет")
+        return await lists_payload(user)
+
+    @app.post("/api/lists/{list_id}/clear")
+    async def clear_done(list_id: int, user: User = Depends(current_user)):
+        lst = await repo.get_list(user.id, list_id)
+        if lst is None:
+            raise HTTPException(404, "этого списка уже нет")
+        await repo.clear_done(lst.id)
+        return await lists_payload(user)
+
+    @app.post("/api/lists/{list_id}/items")
+    async def add_item(list_id: int, text: str = Body(..., embed=True), user: User = Depends(current_user)):
+        lst = await repo.get_list(user.id, list_id)
+        if lst is None:
+            raise HTTPException(404, "этого списка уже нет")
+        text = " ".join(text.split())[:MAX_ITEM_CHARS]
+        if not text:
+            raise HTTPException(400, "пустой пункт")
+        already = {normalize(i.text) for i in await repo.list_items(lst.id) if not i.done}
+        if normalize(text) not in already:
+            # added_by — чтобы участники общего списка получили уведомление, как при добавлении через бота
+            await repo.add_items(lst.id, [text], added_by=user.id)
+        return await lists_payload(user)
 
     @app.delete("/api/memory/{memory_id}")
     async def forget(memory_id: int, user: User = Depends(current_user)):

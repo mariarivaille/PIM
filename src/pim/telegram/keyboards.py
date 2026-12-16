@@ -11,7 +11,7 @@ from pim.core.text import useful_note
 from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, plural_ru, to_local
 from pim.agent.tools import lead_text
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile
-from pim.lists.matching import normalize
+from pim.lists.matching import list_icon, normalize
 from pim.reminders.dates import UpcomingDate, days_until_text
 from pim.reminders.digest import Digest
 from pim.reminders.review import Review
@@ -171,13 +171,7 @@ class ListAction(CallbackData, prefix="l"):
 
 # Inline-клавиатура Telegram ограничена 100 кнопками
 MAX_LIST_BUTTONS = 90
-LIST_ICONS = [(("покуп", "продукт", "магаз"), "🛒"), (("поезд", "отпуск", "путеш", "дорог"), "🧳"),
-              (("фильм", "кино", "сериал"), "🎬"), (("подар",), "🎁"), (("книг", "почитат"), "📚")]
-
-
-def _list_icon(name: str) -> str:
-    n = normalize(name)
-    return next((icon for keys, icon in LIST_ICONS if any(n.startswith(k) or f" {k}" in f" {n}" for k in keys)), "📋")
+_list_icon = list_icon
 
 
 def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tuple[str, InlineKeyboardMarkup]:
@@ -424,11 +418,13 @@ def reminder_kb(task: Task, usual_snooze: int | None = None) -> InlineKeyboardMa
 
 MY_TASKS_BUTTON = "📋 Мои задачи"
 CALENDAR_BUTTON = "📅 Календарь"
+LISTS_BUTTON = "🗒 Списки"
 
 
 def main_menu() -> ReplyKeyboardMarkup:
     """Постоянные кнопки внизу чата, под полем ввода."""
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=MY_TASKS_BUTTON), KeyboardButton(text=CALENDAR_BUTTON)]],
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=MY_TASKS_BUTTON), KeyboardButton(text=CALENDAR_BUTTON),
+                                          KeyboardButton(text=LISTS_BUTTON)]],
                                resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="Напиши или наговори дело")
 
