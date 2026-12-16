@@ -61,6 +61,8 @@ async def main() -> None:
             monitor = KeyMonitor(repo, to_admin, settings.openrouter_api_key, settings.openrouter_base_url,
                                  settings.default_timezone)
             background.append(asyncio.create_task(monitor.run()))
+    else:
+        log.warning("ADMIN_CHAT_ID, BACKUP_CHAT_ID и ALLOWED_USER_IDS пусты — об ошибках и ключе сообщать некому")
     if settings.webapp_url:
         from pim.web.api import create_app, serve
 

@@ -75,7 +75,7 @@ class ErrorAlerts(logging.Handler):
             text = text[:MAX_ALERT_CHARS] + "…"
         return f"⚠️ <b>Ошибка в PIM</b>\n<code>{html.escape(record.name)}</code>\n{html.escape(text)}"
 
-    async def flush(self) -> int:
+    async def send_pending(self) -> int:
         sent = 0
         while self._queue:
             text = self._queue.popleft()
@@ -88,7 +88,7 @@ class ErrorAlerts(logging.Handler):
 
     async def run(self, every: float = 5) -> None:
         while True:
-            await self.flush()
+            await self.send_pending()
             await asyncio.sleep(every)
 
 

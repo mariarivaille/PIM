@@ -59,12 +59,19 @@ class Settings(BaseSettings):
     # Максимум фактов в памяти на пользователя (вся память идёт в промпт)
     max_memories: int = 150
     log_level: str = "INFO"
-    # Куда слать ошибки и предупреждения о ключе OpenRouter (pim/monitoring.py); пусто — первому из ALLOWED_USER_IDS
+    # Куда слать ошибки и предупреждения о ключе OpenRouter (pim/monitoring.py); пусто — в BACKUP_CHAT_ID
+    # (туда же приходят копии базы), иначе первому из ALLOWED_USER_IDS
     admin_chat_id: int | None = None
+    backup_chat_id: int | None = None  # копии базы шлёт deploy/pim-backup.sh, здесь — только как адрес по умолчанию
+
+    @field_validator("admin_chat_id", "backup_chat_id", mode="before")
+    @classmethod
+    def _empty_none(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
     @property
     def admin_chat(self) -> int | None:
-        return self.admin_chat_id or (self.allowed_user_ids[0] if self.allowed_user_ids else None)
+        return self.admin_chat_id or self.backup_chat_id or (self.allowed_user_ids[0] if self.allowed_user_ids else None)
 
     @field_validator("allowed_user_ids", mode="before")
     @classmethod

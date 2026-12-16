@@ -32,7 +32,7 @@ async def test_error_alerts_throttled_per_problem():
     finally:
         logger.removeHandler(alerts)
         logging.getLogger("aiogram.dispatcher").removeHandler(alerts)
-    assert await alerts.flush() == 2
+    assert await alerts.send_pending() == 2
     assert "agent failed" in sent[0] and "RuntimeError: API key expired" in sent[0]
     assert "task 1" in sent[1]
 
@@ -43,7 +43,7 @@ async def test_error_alerts_survive_send_failure():
 
     alerts = ErrorAlerts(send)
     alerts.emit(logging.LogRecord("pim.x", logging.ERROR, __file__, 1, "boom <b>", None, None))
-    assert await alerts.flush() == 0
+    assert await alerts.send_pending() == 0
 
 
 def test_key_problems():
@@ -114,3 +114,12 @@ async def test_key_warnings_wait_for_morning(repo):
         return KeyStatus(valid=False)
 
     assert await KeyMonitor(repo, send, "k", "", TZ, fetch=invalid).check(night) == ["key-invalid"]  # не ждёт
+
+
+def test_admin_chat_fallbacks():
+    from pim.config import Settings
+
+    assert Settings(_env_file=None, admin_chat_id=5, backup_chat_id=7).admin_chat == 5
+    assert Settings(_env_file=None, admin_chat_id="", backup_chat_id="7", allowed_user_ids="").admin_chat == 7
+    assert Settings(_env_file=None, allowed_user_ids="9,10").admin_chat == 9
+    assert Settings(_env_file=None, allowed_user_ids="").admin_chat is None
