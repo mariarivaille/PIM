@@ -209,7 +209,7 @@ class Agent:
     async def _system_message(self, user: User, profile: TimeProfile) -> Message:
         tasks = await self._repo.list_open_tasks(user.id)
         memories = await self._repo.list_memories(user.id)
-        # n — номер дела в списке, который видит пользователь («Мои задачи», /tasks): «второе сделано»
+        # n — место дела в «Мои задачи» сверху вниз (номеров там нет, порядок тот же): «второе сделано»
         tasks_block = "\n".join(json.dumps({"n": i, **task_view(t, user.timezone)}, ensure_ascii=False)
                                 for i, t in enumerate(tasks, 1))
         memories_block = "\n".join(json.dumps(memory_view(m, user.timezone), ensure_ascii=False) for m in memories)

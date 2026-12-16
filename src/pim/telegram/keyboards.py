@@ -324,7 +324,8 @@ def _fit(lines: list[str]) -> str:
     out, size = [], 0
     for i, line in enumerate(lines):
         if size + len(line) + 1 > MAX_MESSAGE_CHARS:
-            rest = sum(1 for l in lines[i:] if re.match(r"(•|\d+\.) ", l))
+            # пункты, а не заголовки дней («<b>Завтра, 17 декабря</b>»), пустые строки и комментарии под пунктом
+            rest = sum(1 for l in lines[i:] if l.strip() and not l.startswith(" ") and not l.endswith("</b>"))
             out.append(f"…и ещё {rest}, не влезло в сообщение")
             break
         out.append(line)
@@ -524,15 +525,15 @@ def _all_day_count(e: Event, tz: str) -> int:
 
 
 def tasks_text(tasks: list[Task], tz: str, now: datetime | None = None) -> str:
-    """«Мои задачи»: по дням, время впереди — как в календаре. Номера сквозные, в том же порядке, что в
-    tasks_context: по ним агент понимает «второе сделано»."""
+    """«Мои задачи»: по дням, время впереди — как в календаре. Номеров не показываем, но порядок тот же, что
+    в tasks_context и в промпте (n): по нему агент понимает «второе сделано» — второе сверху."""
     if not tasks:
         return "Открытых дел нет 🎉"
     now = now or utcnow()
     today = to_local(now, tz).date()
     lines = ["📋 <b>Мои задачи</b>"]
     group = None
-    for i, t in enumerate(tasks, 1):
+    for t in tasks:
         local = to_local(t.due_at, tz) if t.due_at else None
         if local is None:
             key, head = "nodate", "<b>Без срока</b>"
@@ -545,15 +546,16 @@ def tasks_text(tasks: list[Task], tz: str, now: datetime | None = None) -> str:
             lines += ["", head]
         when = f"{_day(local.date())} {local:%H:%M}" if key == "overdue" else f"{local:%H:%M}" if local else ""
         rep = " 🔁" if t.rrule else ""
-        lines.append(f"{i}. " + (f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{rep}")
+        lines.append((f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{rep}")
         if note := useful_note(t.title, t.notes):
             lines.append(f"      <i>{html.escape(note)}</i>")
     return _fit(lines)
 
 
 def tasks_context(tasks: list[Task], tz: str) -> str:
-    """Тот же список простым текстом и с id — в историю диалога для агента."""
-    lines = ["[Мои задачи] Показал пользователю список:"]
+    """Тот же список простым текстом и с id — в историю диалога для агента. Пользователь номеров не видит,
+    поэтому номер здесь — место сверху вниз: «второе сделано» — это 2."""
+    lines = ["[Мои задачи] Показал пользователю список (без номеров; номер — место дела сверху вниз):"]
     lines += [f"{i}. {t.title}" + (f" — {format_local(t.due_at, tz)}" if t.due_at else "") + f" (id {t.id})"
               for i, t in enumerate(tasks, 1)]
     return "\n".join(lines)

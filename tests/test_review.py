@@ -157,12 +157,13 @@ async def test_rollover_moves_past_days_to_today(repo, user):
     assert await repo.task_events(user.id, morning - timedelta(days=30)) == []
 
 
-async def test_tasks_list_is_numbered_with_notes(repo, user):
+async def test_tasks_list_without_numbers_keeps_order_for_agent(repo, user):
     from pim.telegram.keyboards import tasks_context, tasks_text
     await repo.create_task(user.id, "подушка", due_at=parse_local("2026-11-15T19:00", TZ))
     await repo.create_task(user.id, "посылки", due_at=parse_local("2026-11-15T20:30", TZ), notes="ПВЗ до 21:00")
     tasks = await repo.list_open_tasks(user.id)
     text = tasks_text(tasks, TZ)
-    assert "1. <b>вс 15.11 19:00</b>  подушка" in text and "2. <b>вс 15.11 20:30</b>  посылки" in text
+    assert "\n<b>вс 15.11 19:00</b>  подушка\n<b>вс 15.11 20:30</b>  посылки" in text  # без номеров, по порядку
+    assert "1. подушка" in tasks_context(tasks, TZ) and "2. посылки" in tasks_context(tasks, TZ)  # агенту — места
     assert "<i>ПВЗ до 21:00</i>" in text and "Просрочено" in text and "например" not in text
     assert f"2. посылки — вс 15.11 20:30 (id {tasks[1].id})" in tasks_context(tasks, TZ)
