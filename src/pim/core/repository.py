@@ -20,6 +20,7 @@ from pim.core.models import (
     Memory,
     MemoryKind,
     MemorySource,
+    Notice,
     Task,
     TaskEvent,
     TaskEventKind,
@@ -657,10 +658,12 @@ class Repository:
         rrule: str | None = None,
         notes: str | None = None,
         remind_at: datetime | None = None,
+        share_key: str | None = None,
+        shared_by: int | None = None,
     ) -> Task:
         async with self._sm() as s, s.begin():
             task = Task(user_id=user_id, title=title, due_at=due_at, rrule=rrule, notes=useful_note(title, notes),
-                        remind_at=remind_at)
+                        remind_at=remind_at, share_key=share_key, shared_by=shared_by)
             s.add(task)
         return task
 
@@ -715,13 +718,47 @@ class Repository:
             else:
                 task.status = TaskStatus.DONE
                 task.completed_at = now
-            return task
+        if task.share_key:
+            from pim.sharing.joint import on_task_closed  # общее дело — закрыть и у близких
+            await on_task_closed(self, user_id, task, "done")
+        return task
 
     async def cancel_task(self, user_id: int, task_id: int) -> Task | None:
         task = await self.update_task(user_id, task_id, status=TaskStatus.CANCELLED)
         if task:
             await self.log_event(user_id, TaskEventKind.CANCELLED, utcnow(), task_id=task_id)
+            if task.share_key:
+                from pim.sharing.joint import on_task_closed
+                await on_task_closed(self, user_id, task, "cancelled")
         return task
+
+    async def joint_tasks(self, share_key: str) -> list[tuple[Task, User]]:
+        """Все копии общего дела (у каждого участника своя)."""
+        async with self._sm() as s:
+            res = await s.execute(select(Task, User).join(User, User.id == Task.user_id)
+                                  .where(Task.share_key == share_key).order_by(Task.id))
+            return [(t, u) for t, u in res.all()]
+
+    async def joint_events(self, share_key: str) -> list[tuple[Event, User]]:
+        async with self._sm() as s:
+            res = await s.execute(select(Event, User).join(User, User.id == Event.user_id)
+                                  .where(Event.share_key == share_key).order_by(Event.id))
+            return [(e, u) for e, u in res.all()]
+
+    async def add_notice(self, user_id: int, text: str) -> None:
+        async with self._sm() as s, s.begin():
+            s.add(Notice(user_id=user_id, text=text))
+
+    async def pending_notices(self) -> list[tuple[Notice, User]]:
+        async with self._sm() as s:
+            res = await s.execute(select(Notice, User).join(User, User.id == Notice.user_id)
+                                  .where(Notice.sent_at.is_(None)).order_by(Notice.id))
+            return [(n, u) for n, u in res.all()]
+
+    async def mark_notice_sent(self, notice_id: int) -> None:
+        async with self._sm() as s, s.begin():
+            if notice := await s.get(Notice, notice_id):
+                notice.sent_at = utcnow()
 
     # --- календарь ---
 

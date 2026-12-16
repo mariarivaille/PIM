@@ -261,7 +261,7 @@ def snooze_options(usual: int | None) -> list[tuple[int, str]]:
 
 
 def task_card(task: Task, tz: str, auto_time: bool = False, show_remind: bool = True) -> str:
-    parts = [f"<b>{html.escape(task.title)}</b>"]
+    parts = [f"<b>{html.escape(task.title)}</b>{_shared(task)}"]
     if task.due_at:
         until = humanize_until(task.due_at, utcnow(), tz) if task.status == TaskStatus.OPEN else ""
         parts.append(f"⏰ {format_local(task.due_at, tz)}" + (f" · {until}" if until else ""))
@@ -283,7 +283,7 @@ def _digest_line(task: Task, tz: str, with_date: bool) -> str:
         when = f"<b>{format_local(task.due_at, tz) if with_date else f'{local:%H:%M}'}</b>  "
     rep = " 🔁" if task.rrule else ""
     remind = f" · 🔔 {r}" if (r := task_reminder(task, tz)) else ""
-    return f"• {when}{html.escape(task.title)}{rep}{remind}"
+    return f"• {when}{html.escape(task.title)}{_shared(task)}{rep}{remind}"
 
 
 def format_digest(digest: Digest, tz: str) -> str:
@@ -297,7 +297,7 @@ def format_digest(digest: Digest, tz: str) -> str:
         parts += [_digest_line(t, tz, with_date=True) for t in digest.overdue]
     if digest.events:
         parts.append("\n<b>📅 В календаре</b>")
-        parts += [f"• <b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}"
+        parts += [f"• <b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}{_shared(o.event)}"
                   + (f" · 🔔 {r}" if (r := event_reminder(o.event)) else "") for o in digest.events]
     if digest.today:
         parts.append("\n<b>Сегодня</b>")
@@ -340,6 +340,11 @@ def created_kb(task: Task) -> InlineKeyboardMarkup:
 
 def _tasks_word(n: int) -> str:
     return f"{n} {plural_ru(n, 'дело', 'дела', 'дел')}"
+
+
+def _shared(obj: Task | Event) -> str:
+    """Общее с близкими (sharing/joint.py) — значок после названия."""
+    return " 👥" if getattr(obj, "share_key", None) else ""
 
 
 MOVED_HEADER = "Не успели — перенёс на завтра"
@@ -428,9 +433,11 @@ def weekly_message(week: Weekly, tz: str, now: datetime | None = None) -> tuple[
                            callback_data=ReviewAction(action="drop", task_id=s.task.id, number=i))
         builder.adjust(1)
         kb = builder.as_markup()
-    entries: list[tuple[datetime, str]] = [(o.start, f"<b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}")
+    entries: list[tuple[datetime, str]] = [(o.start, f"<b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}"
+                                            f"{_shared(o.event)}")
                                            for o in week.events]
-    entries += [(t.due_at, f"<b>{to_local(t.due_at, tz):%H:%M}</b>  {html.escape(t.title)}") for t in week.tasks]
+    entries += [(t.due_at, f"<b>{to_local(t.due_at, tz):%H:%M}</b>  {html.escape(t.title)}{_shared(t)}")
+                for t in week.tasks]
     entries += [(datetime.combine(u.occurs, datetime.min.time(), tzinfo=to_local(now or utcnow(), tz).tzinfo),
                  f"🎂 {html.escape(u.memory.content)}") for u in week.dates if u.days > 0]
     if entries:
@@ -516,7 +523,7 @@ def _event_time(occ: Occurrence, tz: str) -> str:
 def event_card(event: Event, tz: str) -> str:
     occ = Occurrence(event, event.starts_at, event.ends_at)
     start = to_local(event.starts_at, tz)
-    lines = [f"📅 <b>{html.escape(event.title)}</b>"]
+    lines = [f"📅 <b>{html.escape(event.title)}</b>{_shared(event)}"]
     if event.all_day:
         last = to_local(event.ends_at, tz) - timedelta(days=1)
         span = f"{WEEKDAYS_RU[start.weekday()]} {start:%d.%m}" + (f" – {WEEKDAYS_RU[last.weekday()]} {last:%d.%m}"
@@ -570,7 +577,7 @@ def calendar_text(events: list[Event], tz: str, now) -> str:
             n = _all_day_count(e, tz)
             last = start + timedelta(days=n - 1)
             now_mark = " · сейчас" if start <= today else ""
-            lines.append(f"🌴 <b>{html.escape(e.title)}</b>")
+            lines.append(f"🌴 <b>{html.escape(e.title)}</b>{_shared(e)}")
             lines.append(f"      {_day(start)} – {_day(last)} · {n} {plural_ru(n, 'день', 'дня', 'дней')}{now_mark}")
             lines += _event_details(e)
     day = None
@@ -580,13 +587,13 @@ def calendar_text(events: list[Event], tz: str, now) -> str:
             day = start.date()
             lines += ["", f"<b>{day_title(day, today)}</b>"]
         when = "весь день" if e.all_day else _event_time(Occurrence(e, e.starts_at, e.ends_at), tz)
-        lines.append(f"<b>{when}</b>  {html.escape(e.title)}")
+        lines.append(f"<b>{when}</b>  {html.escape(e.title)}{_shared(e)}")
         lines += _event_details(e)
     if recurring:
         lines += ["", "<b>🔁 Регулярно</b>"]
         for e in recurring:
             occ = Occurrence(e, e.starts_at, e.ends_at)
-            lines.append(f"<b>{_event_time(occ, tz)}</b>  {html.escape(e.title)} · {rrule_text(e, tz)}")
+            lines.append(f"<b>{_event_time(occ, tz)}</b>  {html.escape(e.title)}{_shared(e)} · {rrule_text(e, tz)}")
             lines += _event_details(e)
     return _fit(lines)
 
@@ -632,7 +639,7 @@ def tasks_text(tasks: list[Task], tz: str, now: datetime | None = None) -> str:
             lines += ["", head]
         when = f"{_day(local.date())} {local:%H:%M}" if key == "overdue" else f"{local:%H:%M}" if local else ""
         rep = " 🔁" if t.rrule else ""
-        lines.append((f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{rep}")
+        lines.append((f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{_shared(t)}{rep}")
         if remind := task_reminder(t, tz):
             lines.append(f"      🔔 {remind}")
         if note := useful_note(t.title, t.notes):

@@ -106,6 +106,9 @@ class TelegramNotifier:
         await self._bot.send_message(recipient.chat_id, list_additions_text(lst, adder_name, items),
                                      reply_markup=open_list_kb(lst))
 
+    async def send_notice(self, user: User, text: str) -> None:
+        await self._bot.send_message(user.chat_id, text)
+
     async def send_weekly(self, user: User, week: Weekly) -> None:
         text, kb = weekly_message(week, user.timezone)
         await self._bot.send_message(user.chat_id, text, reply_markup=kb)

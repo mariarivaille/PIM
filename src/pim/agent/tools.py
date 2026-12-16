@@ -36,6 +36,7 @@ from pim.core.text import lead_text
 from pim.core.yearly import about_person_date
 from pim.lists.matching import display_name, match_items, match_list, normalize
 from pim.llm.base import ToolSpec
+from pim.sharing import joint
 from pim.sharing.people import find_person
 from pim.reminders.daily import parse_hhmm
 
@@ -352,16 +353,19 @@ async def _get(ctx: ToolContext, task_id: int) -> Task:
 async def create_task(ctx: ToolContext, title: str, due_at: str | None = None, day: str | None = None,
                       time: str | None = None, in_minutes: int | None = None, rrule: str | None = None,
                       notes: str | None = None, time_guessed: bool = False,
-                      remind_before_minutes: int | None = None, date_from_forwarded: bool = True) -> dict:
+                      remind_before_minutes: int | None = None, date_from_forwarded: bool = True,
+                      with_people: str | None = None) -> dict:
     ctx.date_from_forwarded = date_from_forwarded
     rrule = _check_rrule(rrule)
-    if not ctx.asked_whose_task and (person := await _mentioned_person(ctx)):
+    peers = await _people_arg(ctx, with_people)
+    if not peers and not ctx.asked_whose_task and (person := await _mentioned_person(ctx)):
         # «Андрей должен позвать меня на кофе» модель записывала как дело пользователя. Запретить create_task
         # при упоминании нельзя («позвонить Андрею» — дело самого пользователя), поэтому один раз переспрашиваем.
         ctx.asked_whose_task = True
         raise ToolError(
             f"в сообщении упомянут близкий ({person}). Если это дело должен сделать {person} — вызови assign_task "
-            f"(title от его лица). Если дело самого пользователя (например, «позвонить {person}») — повтори create_task"
+            f"(title от его лица). Если дело общее, вместе с {person} («с Андреем в ИКЕА»), — create_task с "
+            f"with_people. Если дело самого пользователя (например, «позвонить {person}») — повтори create_task"
         )
     date_only_due = bool(due_at) and ("T" not in due_at or due_at.split("T", 1)[1].startswith("00:00"))
     if ((day and not time) or date_only_due) and not ctx.asked_for_time:
@@ -448,6 +452,8 @@ async def create_task(ctx: ToolContext, title: str, due_at: str | None = None, d
         view["conflict_note"] = "в это время у пользователя событие в календаре — предупреди одной фразой"
     if shifted_note:
         view["moved_off_busy_time"] = shifted_note
+    if peers:
+        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, peers), peers)
     return {"created": view}
 
 
@@ -459,8 +465,10 @@ async def list_tasks(ctx: ToolContext) -> dict:
 async def update_task(ctx: ToolContext, task_id: int, title: str | None = None, due_at: str | None = None,
                       day: str | None = None, time: str | None = None, in_minutes: int | None = None,
                       rrule: str | None = None, notes: str | None = None, time_guessed: bool = False,
-                      remind_before_minutes: int | None = None) -> dict:
+                      remind_before_minutes: int | None = None, with_people: str | None = None) -> dict:
     task = await _get(ctx, task_id)
+    peers = await _people_arg(ctx, with_people)
+    before = joint.snapshot(task)
     fields: dict[str, Any] = {}
     auto = False
     if day and not (time or due_at or in_minutes) and task.due_at:
@@ -508,6 +516,10 @@ async def update_task(ctx: ToolContext, task_id: int, title: str | None = None, 
     task = await ctx.repo.update_task(task.user_id, int(task_id), **fields)
     ctx.touched.append(task)
     view = _due_view(ctx, task, auto)
+    if await joint.sync_task(ctx.repo, ctx.user, task, before):
+        view["shared_note"] = "дело общее — у близких тоже изменилось, им придёт сообщение"
+    if peers:
+        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, peers), peers)
     if shifted_note:
         view["moved_off_busy_time"] = shifted_note
     if conflict_view:
@@ -724,13 +736,43 @@ async def show_me_as(ctx: ToolContext, person: str, my_name: str) -> dict:
     return {"now": f"{conn.alias} теперь видит пользователя как «{name}»"}
 
 
+async def _people_arg(ctx: ToolContext, value: str | None) -> list[User]:
+    """with_people: «Андрей, мама» → близкие пользователя (кого нет — ToolError с подсказкой)."""
+    if not value or not value.strip():
+        return []
+    peers: list[User] = []
+    for name in (n.strip() for n in value.split(",")):
+        if name:
+            _, peer = await _find_person(ctx, name)
+            if peer.id not in {p.id for p in peers}:
+                peers.append(peer)
+    return peers
+
+
+async def _shared_view(ctx: ToolContext, added: list[User], peers: list[User]) -> dict[str, Any]:
+    names = [await ctx.repo.display_name(ctx.user.id, p.id) for p in peers]
+    note = ("у них появилось такое же, им придёт сообщение; сделает, изменит или отменит один — увидят все"
+            if added else "у них это уже было")
+    return {"shared_with": ", ".join(names), "shared_note": note}
+
+
 async def share_list(ctx: ToolContext, list: str, person: str) -> dict:
-    lst = await _find_list(ctx, list)
+    people = [await _find_person(ctx, n.strip()) for n in person.split(",") if n.strip()]
+    if not people:
+        raise ToolError("с кем поделиться? person пустой")
+    lists = [lst for lst, _, _ in await ctx.repo.user_lists(ctx.user.id)]
+    lst = match_list(lists, list)
+    created = lst is None
+    if created:  # «заведи общий с Андреем список подарков» — списка ещё нет
+        lst = await ctx.repo.create_list(ctx.user.id, display_name(list))
     if lst.user_id != ctx.user.id:
         raise ToolError("это чужой общий список — поделиться им может только владелец")
-    conn, peer = await _find_person(ctx, person)
-    added = await ctx.repo.add_list_member(lst.id, peer.id)
-    return {"shared_list": lst.name, "with": conn.alias, "already_shared": not added}
+    names, added = [], False
+    for conn, peer in people:
+        added |= await joint.share_list(ctx.repo, ctx.user, lst, peer)
+        names.append(conn.alias)
+    result = {"shared_list": lst.name, "with": ", ".join(names), "already_shared": not added}
+    return result | {"created_list": True} if created else result
 
 
 async def assign_task(ctx: ToolContext, person: str, title: str, due_at: str | None = None, day: str | None = None,
@@ -859,8 +901,9 @@ async def create_event(ctx: ToolContext, title: str, day: str | None = None, dat
                        start: str | None = None, end: str | None = None, minutes: int | None = None,
                        all_day: bool = False, days: int | None = None, rrule: str | None = None,
                        location: str | None = None, notes: str | None = None,
-                       remind_before_minutes: int | None = None) -> dict:
+                       remind_before_minutes: int | None = None, with_people: str | None = None) -> dict:
     tz = ctx.user.timezone
+    peers = await _people_arg(ctx, with_people)
     starts_at, ends_at = _event_span(ctx, day, date, start, end, minutes, all_day, days)
     if (remind_before_minutes is None and not all_day and not ctx.asked_lead_time
             and GOING_OUT.search(f"{title} {location or ''}")):
@@ -887,6 +930,8 @@ async def create_event(ctx: ToolContext, title: str, day: str | None = None, dat
     event = await ctx.repo.update_event(ctx.user.id, event.id, next_reminder_at=nxt)
     ctx.events_touched.append(event)
     result: dict[str, Any] = {"created_event": event_view(event, tz)}
+    if peers:
+        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, peers), peers)
     if overlaps:
         result["overlaps"] = overlaps
     if inside := _tasks_inside(await ctx.repo.list_open_tasks(ctx.user.id), starts_at, ends_at, tz):
@@ -938,10 +983,12 @@ async def update_event(ctx: ToolContext, event_id: int, title: str | None = None
                        date: str | None = None, start: str | None = None, end: str | None = None,
                        minutes: int | None = None, all_day: bool | None = None, days: int | None = None,
                        rrule: str | None = None, location: str | None = None, notes: str | None = None,
-                       remind_before_minutes: int | None = None) -> dict:
+                       remind_before_minutes: int | None = None, with_people: str | None = None) -> dict:
     event = await ctx.repo.get_event(ctx.user.id, int(event_id))
     if event is None:
         raise ToolError(f"события {event_id} нет")
+    peers = await _people_arg(ctx, with_people)
+    before = joint.snapshot(event)
     fields: dict[str, Any] = {}
     if span := _event_span(ctx, day, date, start, end, minutes, all_day, days, current=event):
         fields["starts_at"], fields["ends_at"] = span
@@ -961,15 +1008,23 @@ async def update_event(ctx: ToolContext, event_id: int, title: str | None = None
     event = await ctx.repo.update_event(ctx.user.id, event.id,
                                         next_reminder_at=cal.next_reminder(event, utcnow(), ctx.user.timezone, utcnow()))
     ctx.events_touched.append(event)
-    return {"updated_event": event_view(event, ctx.user.timezone)}
+    result: dict[str, Any] = {"updated_event": event_view(event, ctx.user.timezone)}
+    if await joint.sync_event(ctx.repo, ctx.user, event, before):
+        result["shared_note"] = "событие общее — у близких тоже изменилось, им придёт сообщение"
+    if peers:
+        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, peers), peers)
+    return result
 
 
 async def cancel_event(ctx: ToolContext, event_id: int) -> dict:
     event = await ctx.repo.get_event(ctx.user.id, int(event_id))
     if event is None:
         raise ToolError(f"события {event_id} нет")
-    event = await ctx.repo.update_event(ctx.user.id, event.id, cancelled=True, next_reminder_at=None)
-    return {"cancelled_event": event.title}
+    event = await joint.cancel_event(ctx.repo, ctx.user, event)
+    result: dict[str, Any] = {"cancelled_event": event.title}
+    if event.share_key:
+        result["shared_note"] = "событие было общим — убрано и у близких, им придёт сообщение"
+    return result
 
 
 MAX_DRAFT_CHARS = 3500  # с запасом под лимит сообщения Telegram (4096)
@@ -1171,6 +1226,9 @@ _LIST = {"type": "string",
 _ITEMS = {"type": "string",
           "description": "ВСЕ пункты из фразы одной строкой через запятую: «молоко, хлеб, яйца»"}
 _PERSON = {"type": "string", "description": "Имя близкого, как его назвал пользователь: «Андрей», «мама»"}
+_WITH = {"type": "string", "description": "Общее — вместе с близкими: имена через запятую («Андрей», «Андрей, мама»). "
+         "У них появится такое же, сделает/изменит/отменит один — увидят все. Только если пользователь сам сказал, "
+         "что это вместе («с Андреем», «у нас с мамой», «общее»)"}
 _MEMORY_NUMBER = {"type": "integer", "description": "номер факта в памяти (поле number)"}
 _KIND = {
     "type": "string",
@@ -1207,6 +1265,7 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                               "временные ограничения (срок, часы работы, «после работы»)"},
                     "date_from_forwarded": _FROM_FORWARDED,
                     "remind_before_minutes": _REMIND_BEFORE,
+                    "with_people": _WITH,
                 },
                 "required": ["title"],
             },
@@ -1236,6 +1295,7 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                     "notes": {"type": "string", "description": "Новые заметки"},
                     "remind_before_minutes": {**_REMIND_BEFORE, "description": _REMIND_BEFORE["description"]
                                               + " 0 — напоминать в момент дела."},
+                    "with_people": {**_WITH, "description": "Сделать дело общим с этими близкими: имена через запятую"},
                 },
                 "required": ["task_id"],
             },
@@ -1366,9 +1426,11 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
         delete_list,
     ),
     "share_list": (
-        ToolSpec("share_list", "Сделать список общим с близким человеком: он увидит его и сможет отмечать и добавлять.",
+        ToolSpec("share_list", "Сделать список общим с близкими: они увидят его и смогут отмечать и добавлять. Если "
+                 "такого списка ещё нет — заведёт пустой («заведи общий с Андреем список подарков»).",
                  {"type": "object",
-                  "properties": {"list": _LIST, "person": _PERSON},
+                  "properties": {"list": _LIST,
+                                 "person": {**_PERSON, "description": _PERSON["description"] + "; несколько — через запятую"}},
                   "required": ["list", "person"]}),
         share_list,
     ),
@@ -1469,6 +1531,7 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                  "location": {"type": "string", "description": "Где, если известно"},
                  "notes": {"type": "string", "description": "Детали, если есть"},
                  "remind_before_minutes": _REMIND_BEFORE,
+                 "with_people": _WITH,
              },
              "required": ["title"]},
         ),
@@ -1510,6 +1573,7 @@ TOOLS: dict[str, tuple[ToolSpec, Handler]] = {
                       "location": {"type": "string"}, "notes": {"type": "string"},
                       "remind_before_minutes": {**_REMIND_BEFORE, "description": _REMIND_BEFORE["description"]
                                                 + " -1 — не напоминать."},
+                      "with_people": {**_WITH, "description": "Сделать событие общим с этими близкими: имена через запятую"},
                   },
                   "required": ["event_id"]}),
         update_event,

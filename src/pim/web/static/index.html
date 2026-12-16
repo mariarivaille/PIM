@@ -211,6 +211,7 @@ function taskRow(t) {
   if (t.in && t.group !== "overdue") meta.push(t.in);
   if (t.group === "overdue") meta.push('<span class="late">просрочено</span>');
   if (t.recurring) meta.push("🔁");
+  if (t.shared) meta.push("👥 общее");
   if (t.from) meta.push("от " + esc(t.from));
   return `<div class="row" data-task="${t.id}">
     <button class="check" data-done="${t.id}" aria-label="Сделано"></button>
@@ -282,6 +283,7 @@ function agendaRow(i) {
   const meta = [];
   if (i.location) meta.push("📍 " + esc(i.location));
   if (i.recurring) meta.push("🔁");
+  if (i.shared) meta.push("👥");
   if (i.remind) meta.push("🔔 " + esc(i.remind));
   return `<div class="row" data-${i.kind}="${i.id}">
     <div class="time">${a === "Весь день" ? "<b>весь</b>день" : `<b>${esc(a)}</b>${esc(b)}`}</div>
@@ -385,6 +387,14 @@ function eventForm(d) {
     </div>`;
 }
 
+function withBlock(d) {
+  // общее с близкими: уже участвующих не снять (у них своя копия), добавить — можно
+  if (!state.people || !state.people.length) return "";
+  const have = new Set(d.with_ids || []);
+  return `<h2>Вместе с</h2><div class="card">${state.people.map((p) => field(esc(p.name),
+    `<input type="checkbox" name="with" value="${p.id}" ${have.has(p.id) ? "checked disabled" : ""}>`, "wide")).join("")}</div>`;
+}
+
 function blankTask(title = "") { return {title, date: null, time: null, remind_before: 0, notes: "", rule: null}; }
 function blankEvent(day, title = "") {
   return {title, all_day: false, date: day || state.user.today, end_date: null, start: nextHour(), end: nextHour(1),
@@ -400,7 +410,8 @@ function renderSheet(d) {
     ? `<div class="actions"><button type="button" class="btn" data-sheet-done>✓ Сделано</button><button type="button" class="btn danger" data-sheet-delete>Удалить</button></div>`
     : `<div class="actions one"><button type="button" class="btn danger" data-sheet-delete>Удалить${d.rule ? " все повторы" : ""}</button></div>`;
   $("#sheetForm").innerHTML = `<div class="sheet-head"><button type="button" class="linkbtn" data-close>Отмена</button><b>${title}</b>` +
-    `<button type="submit" class="linkbtn strong">Готово</button></div>` + switcher + (kind === "task" ? taskForm(d) : eventForm(d)) + actions;
+    `<button type="submit" class="linkbtn strong">Готово</button></div>` + switcher + (kind === "task" ? taskForm(d) : eventForm(d)) +
+    withBlock(d) + actions;
   $("#sheet").classList.remove("hidden");
   document.body.style.overflow = "hidden";
   try { tg.BackButton.show(); } catch (e) {}
@@ -424,12 +435,13 @@ try { tg.BackButton.onClick(closeSheet); } catch (e) {}
 
 function sheetBody(form) {
   const v = (n) => form.elements[n] ? form.elements[n].value.trim() : "";
+  const with_ids = [...form.querySelectorAll("input[name=with]:checked:not(:disabled)")].map((x) => +x.value);
   if (sheet.kind === "task")
-    return {title: v("title"), date: v("date") || null, time: v("time") || null, remind_before: +v("remind_before") || 0, notes: v("notes")};
+    return {title: v("title"), date: v("date") || null, time: v("time") || null, remind_before: +v("remind_before") || 0, notes: v("notes"), with_ids};
   const allDay = form.elements.all_day.checked, remind = v("remind_before");
   return {title: v("title"), all_day: allDay, date: v("date"), end_date: allDay ? v("end_date") || null : null,
     start: allDay ? null : v("start") || null, end: allDay ? null : v("end") || null, location: v("location"), notes: v("notes"),
-    remind_before: remind === "" ? null : +remind};
+    remind_before: remind === "" ? null : +remind, with_ids};
 }
 
 async function submitSheet(form) {
@@ -443,7 +455,8 @@ async function submitSheet(form) {
 async function sheetDelete() {
   const {kind, id} = sheet;
   const form = $("#sheetForm"), name = form.elements.title.value.trim();
-  const choice = await ask(kind === "task" ? `Удалить «${name}»?` : `Удалить «${name}» из календаря?`,
+  const shared = form.querySelector("input[name=with]:disabled") ? "\nОно общее — уберётся и у близких." : "";
+  const choice = await ask((kind === "task" ? `Удалить «${name}»?` : `Удалить «${name}» из календаря?`) + shared,
     [{id: "delete", type: "destructive", text: "Удалить"}]);
   if (choice !== "delete") return;
   try {
@@ -477,12 +490,21 @@ function renderLists() {
     return `<div class="listhead"><h2>${l.icon} ${esc(l.name)}${l.shared ? " 👥" : ""}</h2><span class="meta">${count}</span></div>
       <div class="card">${items}<form class="add" data-add="${l.id}"><input name="text" placeholder="Добавить пункт" maxlength="200" enterkeyhint="done">
         <button type="submit">Добавить</button></form></div>
-      ${done ? `<button class="linkbtn" data-clear="${l.id}">🧹 Убрать отмеченные</button>` : ""}`;
+      ${done ? `<button class="linkbtn" data-clear="${l.id}">🧹 Убрать отмеченные</button>` : ""}
+      ${l.mine && (state.people || []).some((p) => !l.members.includes(p.id)) ? `<button class="linkbtn" data-share="${l.id}">👥 Поделиться</button>` : ""}`;
   }).join("");
 }
 
 async function listsCall(path, options) {
   try { lists = await api(path, options); renderLists(); } catch (e) { alertMsg(e.message); loadLists(); }
+}
+async function shareList(id) {
+  const l = lists.lists.find((x) => x.id === id);
+  const people = state.people.filter((p) => !l.members.includes(p.id)).slice(0, 2);  // во всплывашке до 3 кнопок
+  const choice = await ask(`С кем поделиться «${l.name}»?`, people.map((p) => ({id: String(p.id), type: "default", text: p.name})));
+  if (!choice) return;
+  haptic("success");
+  listsCall(`/api/lists/${id}/share`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({person_id: +choice})});
 }
 async function loadLists() { try { lists = await api("/api/lists"); renderLists(); } catch (e) { alertMsg(e.message); } }
 
@@ -584,6 +606,8 @@ document.addEventListener("click", (e) => {
     try { tg.HapticFeedback.selectionChanged(); } catch (err) {}
     listsCall(`/api/lists/items/${item.dataset.item}/toggle`, {method: "POST"}); return;
   }
+  const share = e.target.closest("[data-share]");
+  if (share) { shareList(+share.dataset.share); return; }
   const clear = e.target.closest("[data-clear]");
   if (clear) { listsCall(`/api/lists/${clear.dataset.clear}/clear`, {method: "POST"}); return; }
   const day = e.target.closest("[data-day]");

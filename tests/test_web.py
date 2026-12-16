@@ -161,7 +161,7 @@ async def test_create_and_edit_task_in_app(client, repo, user):
     assert task.title == "Маникюр" and task.due_at - task.remind_at == timedelta(minutes=45)
     form = client.get(f"/api/tasks/{task.id}", headers=h).json()
     assert form == {"id": task.id, "title": "Маникюр", "notes": "взять карту", "date": tomorrow, "time": "12:00",
-                    "remind_before": 45, "rule": None}
+                    "remind_before": 45, "rule": None, "with_ids": []}
     assert client.patch(f"/api/tasks/{task.id}", headers=h,
                         json={**form, "time": "15:30", "remind_before": 0}).status_code == 200
     task = await repo.get_task(user.id, task.id)
@@ -210,3 +210,34 @@ async def test_history_in_app(client, repo, user):
     assert data["days"][0]["items"][0]["title"] == "Сдать анализы"
     assert data["days"][1]["items"][0] == {"kind": "event", "title": "Стоматолог", "location": None,
                                            "time": "12:00"}
+
+
+async def test_shared_from_app(client, repo, user):
+    await repo.get_or_create_user(user.id, 100, TZ, name="Мария")
+    andrey = await repo.get_or_create_user(2, 200, TZ, name="Андрей")
+    stranger = await repo.get_or_create_user(3, 300, TZ, name="Чужой")
+    await repo.accept_invite(await repo.create_invite(user.id), andrey.id)
+    h = auth(user.id)
+    assert client.get("/api/state", headers=h).json()["people"] == [{"id": andrey.id, "name": "Андрей"}]
+    day = (to_local(utcnow(), TZ).date() + timedelta(days=2)).isoformat()
+    r = client.post("/api/tasks", headers=h, json={"title": "ИКЕА", "date": day, "time": "12:00",
+                                                    "with_ids": [andrey.id, stranger.id]})
+    [his] = await repo.list_open_tasks(andrey.id)
+    assert his.title == "ИКЕА" and await repo.list_open_tasks(stranger.id) == []  # чужой id ничего не открывает
+    form = client.get(f"/api/tasks/{r.json()['id']}", headers=h).json()
+    assert form["with_ids"] == [andrey.id]
+    assert client.get("/api/state", headers=h).json()["tasks"][0]["shared"] is True
+
+    r = client.post("/api/events", headers=h, json={"title": "Ужин", "date": day, "start": "19:00",
+                                                     "with_ids": [andrey.id]})
+    [ev] = await repo.list_events(andrey.id)
+    assert client.patch(f"/api/events/{r.json()['id']}", headers=h,
+                        json={"title": "Ужин", "date": day, "start": "20:00"}).status_code == 200
+    assert (await repo.get_event(andrey.id, ev.id)).starts_at == ev.starts_at + timedelta(hours=1)
+    assert client.delete(f"/api/events/{r.json()['id']}", headers=h).status_code == 200
+    assert await repo.list_events(andrey.id) == []
+
+    lst = await repo.create_list(user.id, "Покупки")
+    data = client.post(f"/api/lists/{lst.id}/share", headers=h, json={"person_id": andrey.id}).json()
+    assert data["lists"][0]["members"] == [user.id, andrey.id] and data["lists"][0]["shared"]
+    assert client.post(f"/api/lists/{lst.id}/share", headers=h, json={"person_id": stranger.id}).status_code == 404

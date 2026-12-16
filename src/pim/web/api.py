@@ -22,6 +22,7 @@ from pim.core.text import event_reminder, task_reminder, useful_note
 from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, to_local
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile, load_profile
 from pim.lists.matching import list_icon, normalize
+from pim.sharing import joint
 from pim.web.auth import InvalidInitData, validate_init_data
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,8 @@ def _task_group(task: Task, today: date, tz: str) -> str:
 def task_json(task: Task, tz: str, today: date, n: int, by_name: str | None = None) -> dict[str, Any]:
     now = utcnow()
     out: dict[str, Any] = {"id": task.id, "n": n, "title": task.title, "notes": useful_note(task.title, task.notes),
-                           "group": _task_group(task, today, tz), "recurring": bool(task.rrule), "from": by_name}
+                           "group": _task_group(task, today, tz), "recurring": bool(task.rrule), "from": by_name,
+                           "shared": bool(task.share_key)}
     if task.due_at:
         local = to_local(task.due_at, tz)
         out |= {"due": format_local(task.due_at, tz), "time": f"{local:%H:%M}", "date": local.date().isoformat(),
@@ -71,7 +73,8 @@ def event_json(occ: cal.Occurrence, tz: str) -> dict[str, Any]:
     e = occ.event
     out: dict[str, Any] = {"kind": "event", "id": e.id, "title": e.title, "time": _event_time(occ, tz),
                            "sort": "00:00" if e.all_day else f"{to_local(occ.start, tz):%H:%M}",
-                           "location": e.location, "notes": useful_note(e.title, e.notes), "recurring": bool(e.rrule)}
+                           "location": e.location, "notes": useful_note(e.title, e.notes), "recurring": bool(e.rrule),
+                           "shared": bool(e.share_key)}
     if remind := event_reminder(e):
         out["remind"] = remind
     return out
@@ -124,6 +127,7 @@ class TaskIn(BaseModel):
     time: str | None = None
     remind_before: int = 0  # минут до дела; 0 — в момент дела
     notes: str | None = None
+    with_ids: list[int] = []  # общее с этими близкими (добавить можно, убрать — нет: копии у них уже есть)
 
 
 class EventIn(BaseModel):
@@ -136,6 +140,7 @@ class EventIn(BaseModel):
     location: str | None = None
     notes: str | None = None
     remind_before: int | None = None  # None — не напоминать, 0 — в начале
+    with_ids: list[int] = []
 
 
 def _clean_title(title: str) -> str:
@@ -264,7 +269,8 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
                 local = to_local(t.due_at, tz)
                 day_entry(local.date())["items"].append(
                     {"kind": "task", "id": t.id, "title": t.title, "time": f"{local:%H:%M}", "sort": f"{local:%H:%M}",
-                     "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule), "remind": task_reminder(t, tz)})
+                     "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule), "remind": task_reminder(t, tz),
+                     "shared": bool(t.share_key)})
         for d in days.values():
             d["items"].sort(key=lambda i: (i["sort"], i["kind"] != "event"))
 
@@ -283,6 +289,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
 
         return {
             "user": {"name": user.name, "timezone": tz, "today": today.isoformat()},
+            "people": [{"id": peer.id, "name": conn.alias} for conn, peer in await repo.connections(user.id)],
             "tasks": [task_json(t, tz, today, i, names.get(t.assigned_by)) for i, t in enumerate(tasks, 1)],
             "strip": strip,
             "days": [days[k] for k in sorted(days)],
@@ -340,15 +347,27 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         event = await repo.get_event(user.id, event_id)
         if event is None:
             raise HTTPException(404, "события уже нет")
-        await repo.update_event(user.id, event_id, cancelled=True, next_reminder_at=None)
+        await joint.cancel_event(repo, user, event)  # общее — и у близких
         return {"ok": True}
+
+    async def joint_ids(user: User, share_key: str | None, events: bool = False) -> list[int]:
+        if not share_key:
+            return []
+        rows = await (repo.joint_events(share_key) if events else repo.joint_tasks(share_key))
+        return [u.id for obj, u in rows if u.id != user.id
+                and (not obj.cancelled if events else obj.status != TaskStatus.CANCELLED)]
+
+    async def peers_from(user: User, ids: list[int]) -> list[User]:
+        """Только свои близкие: чужой id в запросе ничего не откроет."""
+        mine = {peer.id: peer for _, peer in await repo.connections(user.id)}
+        return [mine[i] for i in dict.fromkeys(ids) if i in mine]
 
     @app.get("/api/tasks/{task_id}")
     async def get_task(task_id: int, user: User = Depends(current_user)):
         task = await repo.get_task(user.id, task_id)
         if task is None or task.status != TaskStatus.OPEN:
             raise HTTPException(404, "дело не найдено или уже закрыто")
-        return task_form(task, user.timezone)
+        return task_form(task, user.timezone) | {"with_ids": await joint_ids(user, task.share_key)}
 
     async def save_task(user: User, body: TaskIn, task: Task | None) -> Task:
         tz = user.timezone
@@ -362,15 +381,19 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         if task is None:
             task = await repo.create_task(user.id, due_at=due, remind_at=remind_at, **fields)
         else:
+            before = joint.snapshot(task)
             if due_changed or remind_at != task.remind_at:
                 fields |= {"due_at": due, "remind_at": remind_at}
                 if due is None:
                     fields["rrule"] = None  # без срока повторять нечего
             task = await repo.update_task(user.id, task.id, **fields)
+            await joint.sync_task(repo, user, task, before)
             if on_task_changed:
                 await on_task_changed(task.id)  # в карточке в чате — старое время
         if due and due_changed:
             await repo.log_event(user.id, TaskEventKind.PLANNED, due, task_id=task.id)  # время выбрал сам
+        if peers := await peers_from(user, body.with_ids):
+            await joint.share_task(repo, user, task, peers)
         return task
 
     @app.post("/api/tasks")
@@ -391,7 +414,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         event = await repo.get_event(user.id, event_id)
         if event is None:
             raise HTTPException(404, "события уже нет")
-        return event_form(event, user.timezone)
+        return event_form(event, user.timezone) | {"with_ids": await joint_ids(user, event.share_key, events=True)}
 
     async def save_event(user: User, body: EventIn, event: Event | None) -> Event:
         tz = user.timezone
@@ -404,10 +427,17 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             if end <= utcnow():
                 raise HTTPException(400, "Это время уже прошло")
             event = await repo.create_event(user.id, **fields)
+            before = None
         else:
+            before = joint.snapshot(event)
             event = await repo.update_event(user.id, event.id, **fields)
         now = utcnow()
-        return await repo.update_event(user.id, event.id, next_reminder_at=cal.next_reminder(event, now, tz, now))
+        event = await repo.update_event(user.id, event.id, next_reminder_at=cal.next_reminder(event, now, tz, now))
+        if before is not None:
+            await joint.sync_event(repo, user, event, before)
+        if peers := await peers_from(user, body.with_ids):
+            await joint.share_event(repo, user, event, peers)
+        return event
 
     @app.post("/api/events")
     async def create_event(body: EventIn, user: User = Depends(current_user)):
@@ -433,6 +463,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             items = await repo.list_items(lst.id)
             out.append({"id": lst.id, "name": lst.name, "icon": list_icon(lst.name), "shared": lst.id in shared,
                         "mine": lst.user_id == user.id, "open": open_, "total": total,
+                        "members": await repo.list_participants(lst.id),
                         "items": [{"id": i.id, "text": i.text, "done": i.done} for i in items]})
         return {"lists": out}
 
@@ -466,6 +497,17 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         if normalize(text) not in already:
             # added_by — чтобы участники общего списка получили уведомление, как при добавлении через бота
             await repo.add_items(lst.id, [text], added_by=user.id)
+        return await lists_payload(user)
+
+    @app.post("/api/lists/{list_id}/share")
+    async def share_list(list_id: int, person_id: int = Body(..., embed=True), user: User = Depends(current_user)):
+        lst = await repo.get_list(user.id, list_id)
+        if lst is None or lst.user_id != user.id:
+            raise HTTPException(404, "поделиться можно только своим списком")
+        peers = await peers_from(user, [person_id])
+        if not peers:
+            raise HTTPException(404, "такого близкого нет")
+        await joint.share_list(repo, user, lst, peers[0])
         return await lists_payload(user)
 
     @app.delete("/api/memory/{memory_id}")

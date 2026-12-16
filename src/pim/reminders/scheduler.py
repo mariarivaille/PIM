@@ -42,6 +42,9 @@ class Notifier(Protocol):
     async def send_list_additions(self, recipient: User, lst: ItemList, adder_name: str,
                                   items: list[ListItem]) -> None: ...
 
+    # общие дела, события и списки: что сделал/изменил близкий (sharing/joint.py)
+    async def send_notice(self, user: User, text: str) -> None: ...
+
 
 class ReminderScheduler:
     """Детерминированный поллинг БД: всё состояние в таблицах, рестарт ничего не теряет."""
@@ -207,6 +210,14 @@ class ReminderScheduler:
                 except Exception:
                     log.exception("failed to send list additions to %s", recipient_id)
             await self._repo.mark_items_notified([i.id for i in items])
+        for notice, user in await self._repo.pending_notices():
+            try:
+                await self._notifier.send_notice(user, notice.text)
+            except Exception:
+                log.exception("failed to send notice %s", notice.id)
+                continue
+            await self._repo.mark_notice_sent(notice.id)
+            sent += 1
         return sent
 
     async def tick_reflection(self) -> int:

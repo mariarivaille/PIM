@@ -142,6 +142,10 @@ class Task(Base):
     # поручившего, accepted | declined — итог; assign_round — номер версии, чтобы не нажать кнопку под старой
     assign_state: Mapped[str | None] = mapped_column(String(16))
     assign_round: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Общее дело с близкими: у каждого своя копия с одним share_key; сделали/убрали/изменили — у всех
+    # (sharing/joint.py). shared_by — кто завёл (у копий близких), у своей копии — None
+    share_key: Mapped[str | None] = mapped_column(String(32), index=True)
+    shared_by: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class TaskCard(Base):
@@ -179,6 +183,9 @@ class Event(Base):
     # ближайшее напоминание (для повторяющихся — о следующем разе); считает calendar.next_reminder
     next_reminder_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     cancelled: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # Общее событие с близкими — как у Task: копии в календаре каждого, напоминание у каждого своё
+    share_key: Mapped[str | None] = mapped_column(String(32), index=True)
+    shared_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -221,6 +228,19 @@ class DateAlert(Base):
     occurrence: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD наступления
     lead_days: Mapped[int] = mapped_column()
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Notice(Base):
+    """Сообщение близкому о общем деле/событии/списке («Андрей: сделано общее дело …»). Шлёт планировщик
+    (tick_shared), поэтому ничего не теряется при рестарте."""
+
+    __tablename__ = "notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
 
 
 class AdminAlert(Base):

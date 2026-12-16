@@ -19,7 +19,7 @@ from pim.core.timeutils import format_local, to_local
 from pim.learning.timing import load_profile
 from pim.llm.base import Image
 from pim.reminders.digest import build_digest
-from pim.sharing import negotiation
+from pim.sharing import joint, negotiation
 from pim.reminders.dates import CONGRATS_OFFSET, GIFT_OFFSET, UpcomingDate, reminder_at
 from pim.reminders.review import evening_review, postpone_to_tomorrow, review_context
 from pim.reminders.weekly import build_weekly, weekly_context
@@ -328,7 +328,7 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         if event is None:
             await cb.answer("Этого события уже нет")
         else:
-            await repo.update_event(user.id, event.id, cancelled=True, next_reminder_at=None)
+            await joint.cancel_event(repo, user, event)  # общее — и у близких
             await cb.answer("Удалено")
         await cb.message.edit_text(f"{cb.message.html_text}\n\n🗑 Удалено из календаря", reply_markup=None)
 
