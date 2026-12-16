@@ -174,10 +174,16 @@ MAX_LIST_BUTTONS = 90
 _list_icon = list_icon
 
 
-def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tuple[str, InlineKeyboardMarkup]:
-    """Список как сообщение с чекбоксами: нажатие на пункт отмечает его, «🧹» убирает отмеченные."""
+def shared_caption(names: list[str]) -> str:
+    """Подпись общего списка: «общий: Андрей» (имена в именительном — склонять их код не умеет)."""
+    return "общий: " + ", ".join(names) if names else ""
+
+
+def list_card(lst: ItemList, items: list[ListItem], shared_with: list[str] = ()) -> tuple[str, InlineKeyboardMarkup]:
+    """Список как сообщение с чекбоксами: нажатие на пункт отмечает его, «🧹» убирает отмеченные.
+    shared_with — с кем список общий (как пользователь их зовёт), подписью под названием."""
     done = sum(i.done for i in items)
-    title = f"{_list_icon(lst.name)} <b>{html.escape(lst.name)}</b>" + (" 👥" if shared else "")
+    title = f"{_list_icon(lst.name)} <b>{html.escape(lst.name)}</b>"
     if not items:
         text = f"{title}\nПусто"
     else:
@@ -188,6 +194,9 @@ def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tup
             text = f"{title} · осталось {left} из {len(items)}"
         else:
             text = f"{title} · всё отмечено ✅"
+    if shared_with:
+        first, _, rest = text.partition("\n")
+        text = f"{first}\n<i>{html.escape(shared_caption(list(shared_with)))}</i>" + (f"\n{rest}" if rest else "")
     kb = InlineKeyboardBuilder()
     for item in items[:MAX_LIST_BUTTONS]:
         mark = "✅" if item.done else "☐"
@@ -201,12 +210,16 @@ def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tup
     return text, kb.as_markup()
 
 
-def lists_menu(lists: list[tuple[ItemList, int, int]], shared: set[int] = frozenset()) -> tuple[str, InlineKeyboardMarkup | None]:
+def lists_menu(lists: list[tuple[ItemList, int, int]],
+               shared: dict[int, list[str]] | None = None) -> tuple[str, InlineKeyboardMarkup | None]:
+    """shared: id списка → с кем он общий."""
     if not lists:
         return "🗒 Списков пока нет.", None
+    shared = shared or {}
     kb = InlineKeyboardBuilder()
     for lst, open_, _ in lists:
-        kb.button(text=f"{_list_icon(lst.name)} {lst.name} ({open_})" + (" 👥" if lst.id in shared else ""),
+        caption = f" · {shared_caption(shared[lst.id])}" if shared.get(lst.id) else ""
+        kb.button(text=f"{_list_icon(lst.name)} {lst.name} ({open_}){caption}",
                   callback_data=ListAction(action="open", list_id=lst.id))
     kb.adjust(1)
     return "🗒 <b>Списки</b> · в скобках — сколько осталось", kb.as_markup()

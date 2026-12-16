@@ -328,6 +328,11 @@ class Repository:
             members = await s.scalars(select(ListMember.user_id).where(ListMember.list_id == list_id))
             return [lst.user_id, *members]
 
+    async def list_shared_with(self, viewer_id: int, list_id: int) -> list[str]:
+        """С кем общий список — как viewer зовёт остальных участников (пусто — список не общий)."""
+        return [await self.display_name(viewer_id, uid) for uid in await self.list_participants(list_id)
+                if uid != viewer_id]
+
     async def shared_list_ids(self, user_id: int) -> set[int]:
         """Какие из доступных пользователю списков общие (есть кто-то кроме владельца)."""
         async with self._sm() as s:

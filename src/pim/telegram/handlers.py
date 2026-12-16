@@ -274,14 +274,16 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
     @router.message(F.text == LISTS_BUTTON)
     async def lists(message: Message):
         user = await ensure_user(message)
-        text, kb = lists_menu(await repo.user_lists(user.id), await repo.shared_list_ids(user.id))
+        lists_ = await repo.user_lists(user.id)
+        shared = {lst.id: await repo.list_shared_with(user.id, lst.id) for lst, _, _ in lists_}
+        text, kb = lists_menu(lists_, shared)
         # без инлайн-кнопок (списков нет) заодно обновим нижние кнопки — у старых чатов там ещё две
         await message.answer(text, reply_markup=kb or main_menu())
 
     async def show_list_card(message: Message, user, list_id: int):
         lst = await repo.get_list(user.id, list_id)
         if lst:
-            text, kb = list_card(lst, await repo.list_items(lst.id), lst.id in await repo.shared_list_ids(user.id))
+            text, kb = list_card(lst, await repo.list_items(lst.id), await repo.list_shared_with(user.id, lst.id))
             await message.answer(text, reply_markup=kb)
 
     @router.callback_query(ListAction.filter())
@@ -300,7 +302,7 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         if lst is None:
             await cb.answer("Этого списка или пункта уже нет")
             return
-        text, kb = list_card(lst, await repo.list_items(lst.id), lst.id in await repo.shared_list_ids(user.id))
+        text, kb = list_card(lst, await repo.list_items(lst.id), await repo.list_shared_with(user.id, lst.id))
         await cb.message.edit_text(text, reply_markup=kb)
         await cb.answer()
 

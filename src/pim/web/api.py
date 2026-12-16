@@ -464,6 +464,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             out.append({"id": lst.id, "name": lst.name, "icon": list_icon(lst.name), "shared": lst.id in shared,
                         "mine": lst.user_id == user.id, "open": open_, "total": total,
                         "members": await repo.list_participants(lst.id),
+                        "shared_with": await repo.list_shared_with(user.id, lst.id),
                         "items": [{"id": i.id, "text": i.text, "done": i.done} for i in items]})
         return {"lists": out}
 

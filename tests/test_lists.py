@@ -137,3 +137,20 @@ async def test_only_owner_renames_shared_list(repo, user):
     err = await run_tool(ToolContext(repo, user), "rename_list", {"list": "покупки", "new_name": "Мои"})
     assert "владелец" in err["error"]
     assert (await repo.get_list(other.id, lst.id)).name == "Покупки"
+
+
+async def test_shared_list_caption(repo, user):
+    await repo.get_or_create_user(user.id, 100, "Europe/Moscow", name="Мария")
+    andrey = await repo.get_or_create_user(2, 200, "Europe/Moscow", name="Андрей")
+    await repo.accept_invite(await repo.create_invite(user.id), andrey.id)
+    lst = await repo.create_list(user.id, "Покупки")
+    await repo.add_items(lst.id, ["молоко"])
+    await repo.add_list_member(lst.id, andrey.id)
+    names = await repo.list_shared_with(user.id, lst.id)
+    assert names == ["Андрей"] and await repo.list_shared_with(andrey.id, lst.id) == ["Мария"]
+    text, _ = list_card(lst, await repo.list_items(lst.id), names)
+    assert text == "🛒 <b>Покупки</b> · 1 пункт\n<i>общий: Андрей</i>" and "👥" not in text
+    empty, _ = list_card(lst, [], names)
+    assert empty == "🛒 <b>Покупки</b>\n<i>общий: Андрей</i>\nПусто"
+    _, kb = lists_menu(await repo.user_lists(user.id), {lst.id: names})
+    assert kb.inline_keyboard[0][0].text == "🛒 Покупки (1) · общий: Андрей"

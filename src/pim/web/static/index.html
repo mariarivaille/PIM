@@ -92,6 +92,7 @@
   .listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 20px 4px 7px; }
   .listhead h2 { margin: 0; text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--text); }
   .listhead .meta { margin: 0; flex: none; }
+  .sharedcap { margin: -4px 4px 7px; }
   .row.item.done .title { color: var(--hint); text-decoration: line-through; }
   .add { display: flex; gap: 8px; padding: 8px 10px 8px 14px; position: relative; }
   .add::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 1px solid var(--sep); }
@@ -487,11 +488,12 @@ function renderLists() {
     const items = l.items.map((i) => `<div class="row item ${i.done ? "done" : ""}" data-item="${i.id}">
         <button class="check ${i.done ? "done" : ""}" aria-label="Отметить"></button>
         <div class="body"><div class="title">${esc(i.text)}</div></div></div>`).join("");
-    return `<div class="listhead"><h2>${l.icon} ${esc(l.name)}${l.shared ? " 👥" : ""}</h2><span class="meta">${count}</span></div>
+    return `<div class="listhead"><h2>${l.icon} ${esc(l.name)}</h2><span class="meta">${count}</span></div>
+      ${l.shared_with.length ? `<div class="meta sharedcap">общий: ${esc(l.shared_with.join(", "))}</div>` : ""}
       <div class="card">${items}<form class="add" data-add="${l.id}"><input name="text" placeholder="Добавить пункт" maxlength="200" enterkeyhint="done">
         <button type="submit">Добавить</button></form></div>
       ${done ? `<button class="linkbtn" data-clear="${l.id}">🧹 Убрать отмеченные</button>` : ""}
-      ${l.mine && (state.people || []).some((p) => !l.members.includes(p.id)) ? `<button class="linkbtn" data-share="${l.id}">👥 Поделиться</button>` : ""}`;
+      ${l.mine && (state.people || []).some((p) => !l.members.includes(p.id)) ? `<button class="linkbtn" data-share="${l.id}">Поделиться</button>` : ""}`;
   }).join("");
 }
 
