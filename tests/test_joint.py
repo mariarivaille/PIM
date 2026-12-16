@@ -134,3 +134,21 @@ async def test_notices_sent_by_scheduler(repo, pair):
     scheduler = ReminderScheduler(repo, Notifier(), 30)
     assert await scheduler.tick_shared() == 1
     assert await scheduler.tick_shared() == 0 and got[0][0] == andrey.id
+
+
+def test_without_people():
+    from pim.sharing.joint import without_people
+
+    assert without_people("Поездка в ИКЕА с Андреем", ["Андрей Петров"]) == "Поездка в ИКЕА"
+    assert without_people("Ужин вместе с мамой", ["мама"]) == "Ужин"
+    assert without_people("С Андреем в кино", ["Андрей"]) == "В кино"
+    assert without_people("Сходить в спортзал", ["Андрей"]) == "Сходить в спортзал"
+
+
+async def test_shared_title_without_peer_name(repo, pair):
+    maria, andrey = pair
+    await run_tool(ToolContext(repo, maria), "create_event", {"title": "Поездка в ИКЕА с Андреем", "day": "sat",
+                                                              "start": "12:00", "remind_before_minutes": 60,
+                                                              "with_people": "Андрей"})
+    [his] = await repo.list_events(andrey.id)
+    assert his.title == "Поездка в ИКЕА"

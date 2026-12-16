@@ -11,6 +11,7 @@
 """
 
 import html
+import re
 import secrets
 from datetime import timedelta
 
@@ -21,6 +22,16 @@ from pim.core.timeutils import WEEKDAYS_RU, format_local, next_occurrence, to_lo
 
 TASK_FIELDS = ("title", "notes", "due_at", "rrule")
 EVENT_FIELDS = ("title", "starts_at", "ends_at", "all_day", "rrule", "location", "notes")
+
+
+def without_people(title: str, names: list[str]) -> str:
+    """«Поездка в ИКЕА с Андреем» → «Поездка в ИКЕА»: копия уйдёт Андрею, а «вместе» и так видно по 👥."""
+    for name in names:
+        for word in re.findall(r"\w{3,}", name):
+            stem = re.escape(word[:max(3, len(word) - 2)])
+            title = re.sub(rf"\s*,?\s*(?:вместе\s+)?с(?:о)?\s+{stem}\w*", "", title, flags=re.IGNORECASE)
+    title = re.sub(r"\s{2,}", " ", title).strip(" ,")
+    return title[:1].upper() + title[1:]
 
 
 def new_key() -> str:

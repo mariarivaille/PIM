@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dateutil.rrule import rrulestr
 
 from pim.core import calendar as cal
-from pim.core.models import Event, ItemList, Memory, MemoryKind, MemorySource, Task, TaskEventKind, User, utcnow
+from pim.core.models import Connection, Event, ItemList, Memory, MemoryKind, MemorySource, Task, TaskEventKind, User, utcnow
 from pim.core.repository import Repository
 from pim.core.timeutils import (
     DAY_KEYWORDS,
@@ -431,6 +431,8 @@ async def create_task(ctx: ToolContext, title: str, due_at: str | None = None, d
     if due:
         title = strip_time_words(title)  # время — в сроке, в названии оно устареет при первом переносе
     title = cap(title)
+    if peers:
+        title = joint.without_people(title, _people_names(peers))
     if not rrule and (dup := _find_duplicate(await ctx.repo.open_tasks_of(ctx.user.id), title, due,
                                              ctx.user.timezone)):
         return {"already_exists": task_view(dup, ctx.user.timezone),
@@ -453,7 +455,7 @@ async def create_task(ctx: ToolContext, title: str, due_at: str | None = None, d
     if shifted_note:
         view["moved_off_busy_time"] = shifted_note
     if peers:
-        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, peers), peers)
+        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, [p for _, p in peers]), peers)
     return {"created": view}
 
 
@@ -502,6 +504,8 @@ async def update_task(ctx: ToolContext, task_id: int, title: str | None = None, 
         cleaned = cap(strip_time_words(fields.get("title") or task.title))
         if cleaned != task.title:
             fields["title"] = cleaned
+    if peers and (clean := joint.without_people(fields.get("title") or task.title, _people_names(peers))) != task.title:
+        fields["title"] = clean
     conflict_view = shifted_note = None
     if fields.get("due_at"):
         events = await ctx.repo.list_events(ctx.user.id)
@@ -519,7 +523,7 @@ async def update_task(ctx: ToolContext, task_id: int, title: str | None = None, 
     if await joint.sync_task(ctx.repo, ctx.user, task, before):
         view["shared_note"] = "дело общее — у близких тоже изменилось, им придёт сообщение"
     if peers:
-        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, peers), peers)
+        view |= await _shared_view(ctx, await joint.share_task(ctx.repo, ctx.user, task, [p for _, p in peers]), peers)
     if shifted_note:
         view["moved_off_busy_time"] = shifted_note
     if conflict_view:
@@ -736,21 +740,25 @@ async def show_me_as(ctx: ToolContext, person: str, my_name: str) -> dict:
     return {"now": f"{conn.alias} теперь видит пользователя как «{name}»"}
 
 
-async def _people_arg(ctx: ToolContext, value: str | None) -> list[User]:
+async def _people_arg(ctx: ToolContext, value: str | None) -> list[tuple[Connection, User]]:
     """with_people: «Андрей, мама» → близкие пользователя (кого нет — ToolError с подсказкой)."""
     if not value or not value.strip():
         return []
-    peers: list[User] = []
+    found: list[tuple[Connection, User]] = []
     for name in (n.strip() for n in value.split(",")):
         if name:
-            _, peer = await _find_person(ctx, name)
-            if peer.id not in {p.id for p in peers}:
-                peers.append(peer)
-    return peers
+            conn, peer = await _find_person(ctx, name)
+            if peer.id not in {p.id for _, p in found}:
+                found.append((conn, peer))
+    return found
 
 
-async def _shared_view(ctx: ToolContext, added: list[User], peers: list[User]) -> dict[str, Any]:
-    names = [await ctx.repo.display_name(ctx.user.id, p.id) for p in peers]
+def _people_names(people: list[tuple[Connection, User]]) -> list[str]:
+    return [n for conn, _ in people for n in (conn.alias, *conn.nickname_list)]
+
+
+async def _shared_view(ctx: ToolContext, added: list[User], people: list[tuple[Connection, User]]) -> dict[str, Any]:
+    names = [conn.alias for conn, _ in people]
     note = ("у них появилось такое же, им придёт сообщение; сделает, изменит или отменит один — увидят все"
             if added else "у них это уже было")
     return {"shared_with": ", ".join(names), "shared_note": note}
@@ -917,6 +925,8 @@ async def create_event(ctx: ToolContext, title: str, day: str | None = None, dat
         remind_before_minutes = 0  # хотя бы в момент начала
     events = await ctx.repo.list_events(ctx.user.id)
     title = cap(strip_time_words(title))
+    if peers:
+        title = joint.without_people(title, _people_names(peers))
     for e in events:
         if cal_key(e.title) == cal_key(title) and e.starts_at == starts_at:
             return {"already_exists": event_view(e, tz), "note": "такое событие уже есть — второе не создавал"}
@@ -931,7 +941,8 @@ async def create_event(ctx: ToolContext, title: str, day: str | None = None, dat
     ctx.events_touched.append(event)
     result: dict[str, Any] = {"created_event": event_view(event, tz)}
     if peers:
-        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, peers), peers)
+        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, [p for _, p in peers]),
+                                     peers)
     if overlaps:
         result["overlaps"] = overlaps
     if inside := _tasks_inside(await ctx.repo.list_open_tasks(ctx.user.id), starts_at, ends_at, tz):
@@ -1004,6 +1015,8 @@ async def update_event(ctx: ToolContext, event_id: int, title: str | None = None
         fields["notes"] = notes or None
     if remind_before_minutes is not None:
         fields["remind_before"] = remind_before_minutes if remind_before_minutes >= 0 else None
+    if peers and (clean := joint.without_people(fields.get("title") or event.title, _people_names(peers))) != event.title:
+        fields["title"] = clean
     event = await ctx.repo.update_event(ctx.user.id, event.id, **fields)
     event = await ctx.repo.update_event(ctx.user.id, event.id,
                                         next_reminder_at=cal.next_reminder(event, utcnow(), ctx.user.timezone, utcnow()))
@@ -1012,7 +1025,8 @@ async def update_event(ctx: ToolContext, event_id: int, title: str | None = None
     if await joint.sync_event(ctx.repo, ctx.user, event, before):
         result["shared_note"] = "событие общее — у близких тоже изменилось, им придёт сообщение"
     if peers:
-        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, peers), peers)
+        result |= await _shared_view(ctx, await joint.share_event(ctx.repo, ctx.user, event, [p for _, p in peers]),
+                                     peers)
     return result
 
 
