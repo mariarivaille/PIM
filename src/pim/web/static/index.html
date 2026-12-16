@@ -245,13 +245,14 @@ function eventsList() {
 
 function periodsBlock() {
   return state.periods.map((p) => `<div class="period" data-event="${p.id}"><span class="emoji">🌴</span>
-      <div class="body"><div class="title">${esc(p.title)}</div><div class="meta">${esc(p.span)} · ${p.days} ${plural(p.days, "день", "дня", "дней")}${p.now ? " · сейчас" : ""}</div></div></div>`).join("");
+      <div class="body"><div class="title">${esc(p.title)}</div><div class="meta">${esc(p.span)} · ${p.days} ${plural(p.days, "день", "дня", "дней")}${p.now ? " · сейчас" : ""}</div>
+      ${p.remind ? `<div class="meta">🔔 ${esc(p.remind)}</div>` : ""}</div></div>`).join("");
 }
 
 function recurringBlock() {
   return state.recurring.length ? `<h2>Регулярно</h2><div class="card">${state.recurring.map((r) =>
       `<div class="row plain" data-event="${r.id}"><div class="body"><div class="title">${esc(r.title)}</div>
-       <div class="meta">🔁 ${esc(r.rule)}, ${esc(r.time)}</div></div></div>`).join("")}</div>` : "";
+       <div class="meta">🔁 ${esc(r.rule)}, ${esc(r.time)}${r.remind ? " · 🔔 " + esc(r.remind) : ""}</div></div></div>`).join("")}</div>` : "";
 }
 
 function renderCalendar() {

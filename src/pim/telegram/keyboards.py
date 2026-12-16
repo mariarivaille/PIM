@@ -1,5 +1,4 @@
 import html
-import re
 from datetime import datetime, timedelta
 
 from aiogram.filters.callback_data import CallbackData
@@ -8,9 +7,8 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from pim.core.calendar import Occurrence, rrule_text, rule_text
 from pim.core.models import Event, ItemList, ListItem, Memory, MemoryKind, MemorySource, Task, TaskStatus, utcnow
-from pim.core.text import useful_note
+from pim.core.text import event_reminder, task_reminder, useful_note
 from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, plural_ru, to_local
-from pim.agent.tools import lead_text
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile
 from pim.lists.matching import list_icon
 from pim.reminders.dates import UpcomingDate, days_until_text
@@ -266,11 +264,8 @@ def task_card(task: Task, tz: str, auto_time: bool = False, show_remind: bool = 
     if task.due_at:
         until = humanize_until(task.due_at, utcnow(), tz) if task.status == TaskStatus.OPEN else ""
         parts.append(f"⏰ {format_local(task.due_at, tz)}" + (f" · {until}" if until else ""))
-        if show_remind and task.remind_at and task.status == TaskStatus.OPEN:
-            parts.append(f"🔔 напомню в {to_local(task.remind_at, tz):%H:%M}"
-                         + ("" if to_local(task.remind_at, tz).date() == to_local(task.due_at, tz).date()
-                            else f" {WEEKDAYS_RU[to_local(task.remind_at, tz).weekday()]}")
-                         + f" — за {lead_text(task.due_at - task.remind_at)}")
+        if show_remind and task.status == TaskStatus.OPEN and (remind := task_reminder(task, tz)):
+            parts.append(f"🔔 напомню {remind}")
     if task.rrule:
         parts.append(f"🔁 {rule_text(task.rrule, task.due_at or task.created_at, tz)}")
     if note := useful_note(task.title, task.notes):
@@ -286,7 +281,8 @@ def _digest_line(task: Task, tz: str, with_date: bool) -> str:
         local = to_local(task.due_at, tz)
         when = f"<b>{format_local(task.due_at, tz) if with_date else f'{local:%H:%M}'}</b>  "
     rep = " 🔁" if task.rrule else ""
-    return f"• {when}{html.escape(task.title)}{rep}"
+    remind = f" · 🔔 {r}" if (r := task_reminder(task, tz)) else ""
+    return f"• {when}{html.escape(task.title)}{rep}{remind}"
 
 
 def format_digest(digest: Digest, tz: str) -> str:
@@ -300,7 +296,8 @@ def format_digest(digest: Digest, tz: str) -> str:
         parts += [_digest_line(t, tz, with_date=True) for t in digest.overdue]
     if digest.events:
         parts.append("\n<b>📅 В календаре</b>")
-        parts += [f"• <b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}" for o in digest.events]
+        parts += [f"• <b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}"
+                  + (f" · 🔔 {r}" if (r := event_reminder(o.event)) else "") for o in digest.events]
     if digest.today:
         parts.append("\n<b>Сегодня</b>")
         parts += [_digest_line(t, tz, with_date=False) for t in digest.today]
@@ -453,9 +450,8 @@ def event_card(event: Event, tz: str) -> str:
         lines.append(f"📍 {html.escape(event.location)}")
     if note := useful_note(event.title, event.notes):
         lines.append(html.escape(note))
-    if event.next_reminder_at and not event.all_day:
-        lines.append(f"🔔 напомню {format_local(event.next_reminder_at, tz)}"
-                     + (f" — за {lead_text(timedelta(minutes=event.remind_before))}" if event.remind_before else ""))
+    if event.next_reminder_at and (remind := event_reminder(event)):
+        lines.append(f"🔔 напомню {remind} — {format_local(event.next_reminder_at, tz)}")
     return "\n".join(lines)
 
 
@@ -495,6 +491,7 @@ def calendar_text(events: list[Event], tz: str, now) -> str:
             now_mark = " · сейчас" if start <= today else ""
             lines.append(f"🌴 <b>{html.escape(e.title)}</b>")
             lines.append(f"      {_day(start)} – {_day(last)} · {n} {plural_ru(n, 'день', 'дня', 'дней')}{now_mark}")
+            lines += _event_details(e)
     day = None
     for e in (e for e in single if _all_day_count(e, tz) <= 1):
         start = to_local(e.starts_at, tz)
@@ -503,14 +500,22 @@ def calendar_text(events: list[Event], tz: str, now) -> str:
             lines += ["", f"<b>{day_title(day, today)}</b>"]
         when = "весь день" if e.all_day else _event_time(Occurrence(e, e.starts_at, e.ends_at), tz)
         lines.append(f"<b>{when}</b>  {html.escape(e.title)}")
-        if e.location:
-            lines.append(f"      📍 {html.escape(e.location)}")
+        lines += _event_details(e)
     if recurring:
         lines += ["", "<b>🔁 Регулярно</b>"]
         for e in recurring:
             occ = Occurrence(e, e.starts_at, e.ends_at)
             lines.append(f"<b>{_event_time(occ, tz)}</b>  {html.escape(e.title)} · {rrule_text(e, tz)}")
+            lines += _event_details(e)
     return _fit(lines)
+
+
+def _event_details(e: Event) -> list[str]:
+    """Строки под событием в списках: место и напоминание."""
+    out = [f"      📍 {html.escape(e.location)}"] if e.location else []
+    if remind := event_reminder(e):
+        out.append(f"      🔔 {remind}")
+    return out
 
 
 def _day(d) -> str:
@@ -547,6 +552,8 @@ def tasks_text(tasks: list[Task], tz: str, now: datetime | None = None) -> str:
         when = f"{_day(local.date())} {local:%H:%M}" if key == "overdue" else f"{local:%H:%M}" if local else ""
         rep = " 🔁" if t.rrule else ""
         lines.append((f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{rep}")
+        if remind := task_reminder(t, tz):
+            lines.append(f"      🔔 {remind}")
         if note := useful_note(t.title, t.notes):
             lines.append(f"      <i>{html.escape(note)}</i>")
     return _fit(lines)

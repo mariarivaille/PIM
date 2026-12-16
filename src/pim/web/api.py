@@ -12,11 +12,10 @@ from typing import Any
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 
-from pim.agent.tools import lead_text
 from pim.core import calendar as cal
 from pim.core.models import Event, Memory, Task, TaskStatus, User, utcnow
 from pim.core.repository import Repository
-from pim.core.text import useful_note
+from pim.core.text import event_reminder, task_reminder, useful_note
 from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, to_local
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile, load_profile
 from pim.lists.matching import list_icon, normalize
@@ -51,8 +50,8 @@ def task_json(task: Task, tz: str, today: date, n: int, by_name: str | None = No
         local = to_local(task.due_at, tz)
         out |= {"due": format_local(task.due_at, tz), "time": f"{local:%H:%M}", "date": local.date().isoformat(),
                 "in": humanize_until(task.due_at, now, tz), "passed": task.due_at <= now}
-        if task.remind_at:
-            out["remind"] = f"напомню в {to_local(task.remind_at, tz):%H:%M} — за {lead_text(task.due_at - task.remind_at)}"
+        if remind := task_reminder(task, tz):
+            out["remind"] = remind
     return out
 
 
@@ -69,8 +68,8 @@ def event_json(occ: cal.Occurrence, tz: str) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "event", "id": e.id, "title": e.title, "time": _event_time(occ, tz),
                            "sort": "00:00" if e.all_day else f"{to_local(occ.start, tz):%H:%M}",
                            "location": e.location, "notes": useful_note(e.title, e.notes), "recurring": bool(e.rrule)}
-    if e.remind_before and not e.all_day:
-        out["remind"] = f"напомню за {lead_text(timedelta(minutes=e.remind_before))}"
+    if remind := event_reminder(e):
+        out["remind"] = remind
     return out
 
 
@@ -162,7 +161,8 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
                 periods.append({"id": occ.event.id, "title": occ.event.title, "days": n,
                                 "span": f"{WEEKDAYS_RU[start.weekday()]} {start:%d.%m} – "
                                         f"{WEEKDAYS_RU[last.weekday()]} {last:%d.%m}",
-                                "now": start <= today <= last, "from": start.isoformat(), "to": last.isoformat()})
+                                "now": start <= today <= last, "from": start.isoformat(), "to": last.isoformat(),
+                                "remind": event_reminder(occ.event)})
                 continue
             day_entry(to_local(occ.start, tz).date())["items"].append(event_json(occ, tz))
         for t in tasks:
@@ -170,7 +170,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
                 local = to_local(t.due_at, tz)
                 day_entry(local.date())["items"].append(
                     {"kind": "task", "id": t.id, "title": t.title, "time": f"{local:%H:%M}", "sort": f"{local:%H:%M}",
-                     "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule)})
+                     "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule), "remind": task_reminder(t, tz)})
         for d in days.values():
             d["items"].sort(key=lambda i: (i["sort"], i["kind"] != "event"))
 
@@ -185,7 +185,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
             if e.rrule:
                 occ = cal.Occurrence(e, e.starts_at, e.ends_at)
                 recurring.append({"id": e.id, "title": e.title, "rule": cal.rrule_text(e, tz),
-                                  "time": _event_time(occ, tz)})
+                                  "time": _event_time(occ, tz), "remind": event_reminder(e)})
 
         return {
             "user": {"name": user.name, "timezone": tz, "today": today.isoformat()},

@@ -137,3 +137,15 @@ async def test_lists_and_habits(client, repo, user):
     assert client.post(f"/api/lists/items/{item.id}/toggle", headers=auth(user.id)).status_code == 404
     assert client.post(f"/api/lists/{foreign.id}/items", json={"text": "x"}, headers=auth(user.id)).status_code == 404
     assert client.post(f"/api/lists/{foreign.id}/clear", headers=auth(user.id)).status_code == 404
+
+
+async def test_reminders_in_app(client, repo, user):
+    now = utcnow()
+    due = now + timedelta(days=1)
+    await repo.create_task(user.id, "Маникюр", due_at=due, remind_at=due - timedelta(minutes=45))
+    await repo.create_event(user.id, title="Врач", starts_at=now + timedelta(days=2),
+                            ends_at=now + timedelta(days=2, hours=1), remind_before=0)
+    data = client.get("/api/state", headers=auth(user.id)).json()
+    items = {i["title"]: i for d in data["days"] for i in d["items"]}
+    assert items["Маникюр"]["remind"].startswith("за 45 мин") and items["Врач"]["remind"] == "в начале"
+    assert data["tasks"][0]["remind"].startswith("за 45 мин")

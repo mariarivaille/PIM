@@ -24,13 +24,13 @@ from pim.core.timeutils import (
     humanize_until,
     nearest_reasonable_time,
     parse_local,
-    plural_ru,
     resolve_day_time,
     explicit_dates,
     strip_time_words,
     to_local,
 )
 from pim.learning.timing import TimeProfile
+from pim.core.text import lead_text
 from pim.core.yearly import about_person_date
 from pim.lists.matching import display_name, match_items, match_list, normalize
 from pim.llm.base import ToolSpec
@@ -168,18 +168,6 @@ TODO_VERB = re.compile(
     r"заказат|написат|отправит|спросит|договорит|напомнит)",
     re.IGNORECASE,
 )
-
-
-def lead_text(delta: timedelta) -> str:
-    """За сколько до дела напомнить: «45 мин», «1 ч 30 мин», «1 день»."""
-    minutes = int(delta.total_seconds() // 60)
-    if minutes >= 24 * 60 and minutes % (24 * 60) == 0:
-        days = minutes // (24 * 60)
-        return f"{days} {plural_ru(days, 'день', 'дня', 'дней')}"
-    hours, rest = divmod(minutes, 60)
-    if not hours:
-        return f"{rest} мин"
-    return f"{hours} ч" + (f" {rest} мин" if rest else "")
 
 
 class ToolError(Exception):

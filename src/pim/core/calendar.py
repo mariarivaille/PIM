@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from dateutil.rrule import rrulestr
 
 from pim.core.models import Event
+from pim.core.text import ALL_DAY_REMIND_HOUR  # один источник для расчёта и подписей
 from pim.core.timeutils import WEEKDAYS_RU, plural_ru, to_local
 
 # Дальше этого свободное время для дела не ищем: весь день в встречах — лучше поставить как есть
@@ -83,7 +84,6 @@ def next_reminder(event: Event, after: datetime, tz: str, now: datetime) -> date
     return None
 
 
-ALL_DAY_REMIND_HOUR = 10
 
 
 def _remind_moment(event: Event, start: datetime, lead: timedelta, tz: str) -> datetime:
