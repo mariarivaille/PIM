@@ -5,7 +5,7 @@
 """
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ from pim.core import calendar as cal
 from pim.core.models import Event, Memory, Task, TaskStatus, User, utcnow
 from pim.core.repository import Repository
 from pim.core.text import useful_note
-from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, to_local
+from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, to_local
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile, load_profile
 from pim.lists.matching import list_icon, normalize
 from pim.web.auth import InvalidInitData, validate_init_data
@@ -26,19 +26,8 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 CALENDAR_DAYS = 60
-MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
-              "ноября", "декабря"]
-WEEKDAYS_FULL = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 MEMORY_SECTIONS = [("person", "Люди"), ("routine", "Распорядок и привычки"), ("preference", "Предпочтения"),
                    ("fact", "Прочее")]
-
-
-def _day_title(d: date, today: date) -> str:
-    if d == today:
-        return "Сегодня"
-    if d == today + timedelta(days=1):
-        return "Завтра"
-    return f"{WEEKDAYS_FULL[d.weekday()]}, {d.day} {MONTHS_GEN[d.month - 1]}"
 
 
 def _task_group(task: Task, today: date, tz: str) -> str:
@@ -160,7 +149,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
         def day_entry(d: date) -> dict:
             key = d.isoformat()
             if key not in days:
-                days[key] = {"date": key, "title": _day_title(d, today), "short": f"{WEEKDAYS_RU[d.weekday()]}",
+                days[key] = {"date": key, "title": day_title(d, today), "short": f"{WEEKDAYS_RU[d.weekday()]}",
                              "num": d.day, "items": []}
             return days[key]
 

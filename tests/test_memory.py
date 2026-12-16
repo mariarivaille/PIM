@@ -105,8 +105,8 @@ def test_memory_list_rendering(user):
     ], TZ)
     assert text.index("Люди") < text.index("Прочее")
     assert "2. мама &lt;Ольга&gt;" in text and "5. в отпуске" in text and "(до " in text
-    assert "удали факт" in text and "5. в отпуске" in text and "(сам)" in text
-    assert "запоминаю сам" in text and "только по просьбе" in memory_list([], TZ, auto_memory=False)
+    assert "5. в отпуске" in text and "· <i>сам</i>" in text and "удали факт" not in text
+    assert "понял из разговоров" in text and "только по просьбе" in memory_list([], TZ, auto_memory=False)
     assert "ничего" in memory_list([], TZ)
 
 

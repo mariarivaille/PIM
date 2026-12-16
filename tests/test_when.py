@@ -143,7 +143,6 @@ async def test_going_out_gets_lead_time(repo, user):
 
 
 async def test_lead_time_moves_with_task(repo, user):
-    from datetime import timedelta
     task = await repo.create_task(user.id, "маникюр", due_at=parse_local("2030-11-23T12:00", TZ),
                                   remind_at=parse_local("2030-11-23T11:15", TZ))
     # перенос дела — напоминание едет следом с тем же запасом

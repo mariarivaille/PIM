@@ -103,7 +103,7 @@ async def test_digest_shows_upcoming_dates(repo, user):
     await repo.add_memory(user.id, "Мама — Ольга, ДР 14 ноября")
     digest = await build_digest(repo, user, parse_local("2026-11-10T09:00", TZ))
     text = format_digest(digest, TZ)
-    assert "🎂 Скоро" in text and "сб 14.11 — Мама — Ольга, ДР 14 ноября (через 4 дня)" in text
+    assert "🎂 Скоро" in text and "<b>сб 14.11</b>  Мама — Ольга, ДР 14 ноября · через 4 дня" in text
 
 
 async def test_alert_text_and_buttons(repo, user):

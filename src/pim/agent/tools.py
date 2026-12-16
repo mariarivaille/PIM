@@ -662,11 +662,11 @@ async def update_memory(ctx: ToolContext, number: int, content: str | None = Non
 async def _find_person(ctx: ToolContext, person: str):
     people = await ctx.repo.connections(ctx.user.id)
     if not people:
-        raise ToolError("у пользователя пока нет близких в Pim — скажи, что пригласить можно командой /invite")
+        raise ToolError("у пользователя пока нет близких в PIM — скажи, что пригласить можно командой /invite")
     found = find_person(people, person)
     if found is None:
         names = ", ".join(c.alias for c, _ in people)
-        raise ToolError(f"«{person}» нет среди близких в Pim (есть: {names}). Pim умеет передавать только тем, "
+        raise ToolError(f"«{person}» нет среди близких в PIM (есть: {names}). PIM умеет передавать только тем, "
                         "кто в нём есть, — не предлагай телефон, почту и т.п.; скажи, что пригласить можно командой /invite")
     return found
 

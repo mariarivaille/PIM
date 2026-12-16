@@ -21,7 +21,7 @@ from pim.llm.base import Image
 from pim.reminders.digest import build_digest
 from pim.sharing import negotiation
 from pim.reminders.dates import CONGRATS_OFFSET, GIFT_OFFSET, UpcomingDate, reminder_at
-from pim.reminders.review import evening_review, postpone_all_to_tomorrow, postpone_to_tomorrow, review_context
+from pim.reminders.review import evening_review, postpone_to_tomorrow, review_context
 from pim.stt.base import Transcriber
 from pim.telegram.bot_helpers import INVITE_PREFIX, invite_code
 from pim.telegram.burst import Burster, Incoming
@@ -137,14 +137,14 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
                 await message.answer("Это приглашение уже использовано или устарело — попроси новое.")
             else:
                 inviter = await repo.get_user(inviter_id)
-                await message.answer(f"🤝 Вы с {html.escape(inviter.name or 'пригласившим')} теперь связаны в Pim: "
+                await message.answer(f"🤝 Вы с {html.escape(inviter.name or 'пригласившим')} теперь связаны в PIM: "
                                      "можно поручать друг другу дела и вести общие списки.")
                 await message.bot.send_message(inviter.chat_id, f"🤝 {html.escape(user.name or 'Новый участник')} "
-                                               "присоединяется к Pim по твоему приглашению.")
+                                               "присоединяется к PIM по твоему приглашению.")
         digest = f"в {user.digest_time}" if user.digest_time else "выключена"
         review_at = f"в {user.review_time}" if user.review_time else "выключен"
         await message.answer(
-            "Привет! Я Pim. Пиши или наговаривай мне дела — я запишу и напомню.\n"
+            "Привет! Я PIM. Пиши или наговаривай мне дела — я запишу и напомню.\n"
             "Например: «завтра в 10 позвонить в банк», «каждый вторник в 19 спортзал».\n\n"
             "Запоминаю важное о тебе: сам из разговоров или по просьбе — «запомни, что мама — Ольга, ДР 12 марта». "
             "Посмотреть — /memory, удалить — «удали факт 3».\n\n"
@@ -164,12 +164,6 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         user = await ensure_user(message)
         d = await build_digest(repo, user, utcnow())
         await message.answer(format_digest(d, user.timezone))
-
-    @router.callback_query(F.data.startswith("p:"))
-    async def on_old_plan_button(cb: CallbackQuery):
-        """Кнопки из сообщений «План на …» — планирование дня убрано."""
-        await cb.answer("Планирование дня больше не работает")
-        await cb.message.edit_reply_markup(reply_markup=None)
 
     @router.message(Command("review"))
     async def review(message: Message):
@@ -201,14 +195,6 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         rows = [row for row in rows if row]
         kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         await cb.message.edit_text("\n".join(lines), reply_markup=kb)
-
-    @router.callback_query(ReviewAction.filter(F.action == "all_tomorrow"))
-    async def on_review_all(cb: CallbackQuery):
-        user = await ensure_user(cb)
-        moved = await postpone_all_to_tomorrow(repo, user, utcnow())
-        text = (f"➡️ Перенёс на завтра: {len(moved)}" if moved else "Переносить уже нечего — всё разобрано 👍")
-        await cb.message.edit_text(f"{cb.message.html_text}\n\n{text}", reply_markup=None)
-        await cb.answer()
 
     @router.callback_query(DateAction.filter())
     async def on_date_action(cb: CallbackQuery, callback_data: DateAction):
@@ -246,7 +232,7 @@ def make_router(agent: Agent, repo: Repository, settings: Settings, transcriber:
         me = await message.bot.me()
         link = f"https://t.me/{me.username}?start={INVITE_PREFIX}{code}"
         await message.answer(
-            "Отправь эту ссылку близкому — откроет, нажмёт «Старт», и вы будете связаны в Pim:\n\n"
+            "Отправь эту ссылку близкому — откроет, нажмёт «Старт», и вы будете связаны в PIM:\n\n"
             f"{link}\n\nСсылка одноразовая и действует 7 дней.", disable_web_page_preview=True)
 
     @router.message(Command("people"))

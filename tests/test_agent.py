@@ -7,7 +7,6 @@ from pim.llm.base import Message, ToolCall
 from pim.llm.gigachat import GigaChatProvider
 from pim.reminders.scheduler import ReminderScheduler
 
-from tests.conftest import TZ
 
 
 class ScriptedLLM:

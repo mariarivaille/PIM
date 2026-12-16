@@ -83,15 +83,6 @@ async def evening_review(repo: Repository, user: User, now: datetime) -> Review:
     return review
 
 
-async def postpone_all_to_tomorrow(repo: Repository, user: User, now: datetime) -> list[Task]:
-    """Переносит на завтра всё, что сейчас висит в разборе (список берётся заново на момент нажатия)."""
-    moved = []
-    for task in (await build_review(repo, user, now)).pending:
-        if updated := await postpone_to_tomorrow(repo, user, task.id, now):
-            moved.append(updated)
-    return moved
-
-
 def review_context(review: Review, tz: str) -> str | None:
     """Разбор простым текстом — в историю диалога, чтобы агент понял ответ на него («второе удали»)."""
     if not review.moved:

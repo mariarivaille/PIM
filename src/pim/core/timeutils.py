@@ -6,6 +6,16 @@ from zoneinfo import ZoneInfo
 from dateutil.rrule import rrulestr
 
 WEEKDAYS_RU = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+WEEKDAYS_FULL = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
+MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+              "ноября", "декабря"]
+
+
+def day_title(d: date, today: date) -> str:
+    """Заголовок дня в списках: «Сегодня, 17 декабря», «Завтра, 18 декабря», «Суббота, 19 декабря»."""
+    name = "Сегодня" if d == today else "Завтра" if d == today + timedelta(days=1) else WEEKDAYS_FULL[d.weekday()]
+    year = f" {d.year}" if d.year != today.year and (d - today).days > 60 else ""
+    return f"{name}, {d.day} {MONTHS_GEN[d.month - 1]}{year}"
 
 
 def parse_local(value: str, tz: str) -> datetime:

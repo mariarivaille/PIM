@@ -57,8 +57,14 @@ def _backfill_memory_numbers(conn) -> None:
     )
 
 
+# Таблицы убранных функций: day_plans — планирование дня (/plan), убрано в ноябре 2026
+DROPPED_TABLES = ["day_plans"]
+
+
 async def init_db(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
+        for table in DROPPED_TABLES:
+            await conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_add_missing_columns)
         await conn.run_sync(_backfill_memory_numbers)

@@ -6,7 +6,6 @@ from pim.reminders.review import (
     Review,
     build_review,
     evening_review,
-    postpone_all_to_tomorrow,
     postpone_to_tomorrow,
     review_due,
     roll_over,
@@ -46,17 +45,6 @@ async def test_postpone_keeps_time_and_rings_again(repo, user):
     assert to_local(moved.due_at, TZ).strftime("%d.%m %H:%M") == "11.11 10:15"
     assert moved.reminded_at is None  # завтра снова напомнит
     assert to_local(tomorrow_same_time(parse_local("2026-11-10T21:00", TZ), EVENING, TZ), TZ).day == 11
-
-
-async def test_postpone_all(repo, user):
-    for h in (9, 15):
-        await repo.create_task(user.id, f"дело {h}", due_at=parse_local(f"2026-11-10T{h:02d}:00", TZ))
-    other = await repo.get_or_create_user(2, 200, TZ)
-    await repo.create_task(other.id, "чужое", due_at=parse_local("2026-11-10T09:00", TZ))
-    moved = await postpone_all_to_tomorrow(repo, user, EVENING)
-    assert sorted(to_local(t.due_at, TZ).strftime("%d.%m %H:%M") for t in moved) == ["11.11 09:00", "11.11 15:00"]
-    assert (await build_review(repo, user, EVENING)).pending == []
-    assert len((await build_review(repo, other, EVENING)).pending) == 1  # чужие дела не тронуты
 
 
 async def test_review_schedule_once_per_day(repo, user, monkeypatch):
@@ -112,8 +100,8 @@ async def test_review_is_one_message(repo, user):
         await repo.create_task(user.id, f"дело {i}", due_at=parse_local("2026-11-10T10:00", TZ) + timedelta(minutes=i))
     await repo.create_task(user.id, "позже", due_at=parse_local("2026-11-10T23:30", TZ))
     [(text, kb)] = review_messages(await evening_review(repo, user, EVENING), TZ)
-    assert "перенёс на завтра (12 дел)" in text and "1. дело 0 — ср 11.11 10:00" in text
-    assert "…и ещё 2" in text and "• позже — 23:30" in text
+    assert "перенёс на завтра (12 дел)" in text and "1. <b>ср 11.11 10:00</b>  дело 0" in text
+    assert "…и ещё 2" in text and "• <b>23:30</b>  позже" in text
     buttons = [b.text for row in kb.inline_keyboard for b in row]
     assert buttons == [f"✅ {i}" for i in range(1, MAX_REVIEW_CARDS + 1)]
 
@@ -175,5 +163,6 @@ async def test_tasks_list_is_numbered_with_notes(repo, user):
     await repo.create_task(user.id, "посылки", due_at=parse_local("2026-11-15T20:30", TZ), notes="ПВЗ до 21:00")
     tasks = await repo.list_open_tasks(user.id)
     text = tasks_text(tasks, TZ)
-    assert "1. подушка" in text and "2. посылки" in text and "<i>ПВЗ до 21:00</i>" in text
+    assert "1. <b>вс 15.11 19:00</b>  подушка" in text and "2. <b>вс 15.11 20:30</b>  посылки" in text
+    assert "<i>ПВЗ до 21:00</i>" in text and "Просрочено" in text and "например" not in text
     assert f"2. посылки — вс 15.11 20:30 (id {tasks[1].id})" in tasks_context(tasks, TZ)

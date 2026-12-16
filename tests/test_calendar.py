@@ -110,7 +110,7 @@ async def test_digest_calendar_and_review(repo, user):
     await gym(repo, user)
     digest = await build_digest(repo, user, MON)
     assert [o.event.title for o in digest.events] == ["спортзал"]
-    assert "19:00–21:00 спортзал" in format_digest(digest, TZ)
+    assert "<b>19:00–21:00</b>  спортзал" in format_digest(digest, TZ)
     # вечерний разбор переносит на завтра мимо встреч: дело на вс 19:30 → пн 19:30 занято → 21:00
     await repo.create_task(user.id, "отчёт", due_at=parse_local("2030-11-17T19:30", TZ))
     review = await evening_review(repo, user, parse_local("2030-11-17T21:00", TZ))
@@ -126,9 +126,11 @@ async def test_calendar_text(repo, user):
     past = await repo.create_event(user.id, title="Было", starts_at=parse_local("2030-11-01T19:00", TZ),
                                    ends_at=parse_local("2030-11-01T20:00", TZ))
     text = calendar_text([event, trip, nails, past], TZ, MON)
-    assert "🔁 по пн, 19:00–21:00 Спортзал" in text.replace("спортзал", "Спортзал")
-    assert text.index("вт 26.11") < text.index("ср 01.01")  # все будущие, по порядку — даже через полтора месяца
-    assert "ср 01.01 – пт 10.01</b> · 10 дней" in text and "🌴 Отпуск" in text and "Было" not in text
+    assert "<b>19:00–21:00</b>  спортзал · по пн" in text
+    assert "<b>Вторник, 26 ноября</b>\n<b>19:00–20:30</b>  Маникюр" in text  # день заголовком, время впереди
+    assert text.count("📅") == 1  # значок — только в заголовке, а не у каждого события
+    assert "🌴 <b>Отпуск</b>\n      ср 01.01 – пт 10.01 · 10 дней" in text and "Было" not in text
+    assert text.index("Отпуск") < text.index("Маникюр") < text.index("Регулярно")  # периоды, дни, повторы
     assert "🔔 напомню" not in event_card(event, TZ)  # next_reminder ещё не посчитан
 
 

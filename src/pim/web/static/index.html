@@ -32,10 +32,10 @@
   body { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   .top { position: sticky; top: 0; z-index: 5; background: var(--bg2); padding: 12px 16px 10px; }
   .hello { font-size: 13px; color: var(--hint); margin: 0 4px 8px; }
-  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); background: color-mix(in srgb, var(--hint) 14%, var(--bg2));
+  .tabs { display: grid; grid-template-columns: 1.55fr 1.1fr 1fr 1fr; background: color-mix(in srgb, var(--hint) 14%, var(--bg2));
     border-radius: 11px; padding: 3px; gap: 3px; }
-  .tabs button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 500;
-    padding: 7px 0; border-radius: 9px; cursor: pointer; }
+  .tabs button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 500;
+    padding: 7px 2px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
   .tabs button.on { background: var(--section); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   main { padding: 0 16px; }
   h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--hint);
@@ -84,7 +84,7 @@
   .foot { font-size: 13px; color: var(--hint); margin: 10px 4px 0; }
   .err { margin: 40px 20px; text-align: center; color: var(--hint); }
   .hidden { display: none !important; }
-  .seg { display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; margin: 14px 0 0;
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; margin: 14px 0 0;
     background: color-mix(in srgb, var(--hint) 14%, var(--bg2)); border-radius: 9px; }
   .seg button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; padding: 5px 14px;
     border-radius: 7px; cursor: pointer; }
@@ -110,7 +110,7 @@
 <div class="top">
   <div class="hello" id="hello">PIM</div>
   <nav class="tabs" role="tablist">
-    <button data-tab="tasks" class="on">Дела</button>
+    <button data-tab="tasks" class="on">Дела и события</button>
     <button data-tab="calendar">Календарь</button>
     <button data-tab="lists">Списки</button>
     <button data-tab="memory">Память</button>
@@ -132,13 +132,13 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 let state = null, memory = null, habits = null, lists = null, selectedDay = null, tab = "tasks";
 const SECTIONS = ["tasks", "calendar", "lists", "memory"];
-let calMode = "days";
-try { calMode = localStorage.getItem("calMode") || "days"; } catch (e) {}
+let planMode = "tasks";  // вкладка «Дела и события»: tasks | events
+try { planMode = localStorage.getItem("planMode") || "tasks"; } catch (e) {}
 
 async function api(path, options = {}) {
   const res = await fetch(path, {...options, headers: {...(options.headers || {}), Authorization: "tma " + (tg ? tg.initData : "")}});
   if (!res.ok) {
-    let detail = res.statusText;
+    let detail = "Что-то пошло не так, попробуй ещё раз";
     try { detail = (await res.json()).detail || detail; } catch (e) {}
     const err = new Error(detail); err.status = res.status; throw err;
   }
@@ -151,7 +151,7 @@ function ask(message, buttons) {
   // buttons: [{id, text, type}] → id нажатой кнопки или null
   return new Promise((resolve) => {
     if (tg && tg.showPopup && tg.isVersionAtLeast && tg.isVersionAtLeast("6.2")) {
-      tg.showPopup({message, buttons: [...buttons, {type: "cancel"}]}, (id) => resolve(id || null));
+      tg.showPopup({message, buttons: [...buttons, {id: "", type: "default", text: "Отмена"}]}, (id) => resolve(id || null));
     } else {
       resolve(window.confirm(message) ? buttons[0].id : null);
     }
@@ -183,14 +183,17 @@ function taskRow(t) {
 
 function renderTasks() {
   const el = $("#tasks");
-  if (!state.tasks.length) {
-    el.innerHTML = `<div class="empty"><span class="big">🎉</span>Открытых дел нет.<br>Напиши боту — запишу и напомню.</div>`;
-    return;
-  }
-  el.innerHTML = GROUPS.map(([g, title]) => {
+  const seg = `<div class="seg"><button data-mode="tasks" class="${planMode === "tasks" ? "on" : ""}">Дела${state.tasks.length ? " · " + state.tasks.length : ""}</button>` +
+    `<button data-mode="events" class="${planMode === "events" ? "on" : ""}">События</button></div>`;
+  el.innerHTML = seg + (planMode === "events" ? eventsList() : tasksList());
+}
+
+function tasksList() {
+  if (!state.tasks.length) return `<div class="empty"><span class="big">🎉</span>Открытых дел нет</div>`;
+  return GROUPS.map(([g, title]) => {
     const items = state.tasks.filter((t) => t.group === g);
     return items.length ? `<h2 class="${g === "overdue" ? "danger" : ""}">${title}</h2><div class="card">${items.map(taskRow).join("")}</div>` : "";
-  }).join("") + `<div class="foot">Нажми на кружок, чтобы отметить сделанным, или на дело — чтобы удалить.</div>`;
+  }).join("");
 }
 
 async function completeTask(id, row) {
@@ -221,7 +224,6 @@ function agendaRow(i) {
   const cls = i.kind === "event" ? "ev" : "";
   const meta = [];
   if (i.location) meta.push("📍 " + esc(i.location));
-  if (i.kind === "task") meta.push("дело");
   if (i.recurring) meta.push("🔁");
   if (i.remind) meta.push("🔔 " + esc(i.remind));
   return `<div class="row" data-${i.kind}="${i.id}">
@@ -231,45 +233,49 @@ function agendaRow(i) {
       ${i.notes ? `<div class="notes">${esc(i.notes)}</div>` : ""}</div></div>`;
 }
 
-function calendarList() {
-  // как кнопка «Календарь» в боте: ближайшие события по дням; повторяющиеся — одним блоком «Регулярно» ниже
+function eventsList() {
+  // как кнопка «Календарь» в боте: периоды, ближайшие события по дням, повторяющиеся — одним блоком внизу
   const days = state.days.map((d) => ({...d, items: d.items.filter((i) => i.kind === "event" && !i.recurring)}))
     .filter((d) => d.items.length);
-  return days.length
-    ? days.map((d) => `<h2>${esc(d.title)}</h2><div class="card">${d.items.map(agendaRow).join("")}</div>`).join("")
-    : `<div class="card" style="margin-top:14px"><div class="empty"><span class="big">🌿</span>Ближайших событий нет</div></div>`;
+  if (!days.length && !state.periods.length && !state.recurring.length)
+    return `<div class="empty"><span class="big">🌿</span>Событий пока нет</div>`;
+  return periodsBlock() + days.map((d) => `<h2>${esc(d.title)}</h2><div class="card">${d.items.map(agendaRow).join("")}</div>`).join("") +
+    recurringBlock();
+}
+
+function periodsBlock() {
+  return state.periods.map((p) => `<div class="period" data-event="${p.id}"><span class="emoji">🌴</span>
+      <div class="body"><div class="title">${esc(p.title)}</div><div class="meta">${esc(p.span)} · ${p.days} ${plural(p.days, "день", "дня", "дней")}${p.now ? " · сейчас" : ""}</div></div></div>`).join("");
+}
+
+function recurringBlock() {
+  return state.recurring.length ? `<h2>Регулярно</h2><div class="card">${state.recurring.map((r) =>
+      `<div class="row plain" data-event="${r.id}"><div class="body"><div class="title">${esc(r.title)}</div>
+       <div class="meta">🔁 ${esc(r.rule)}, ${esc(r.time)}</div></div></div>`).join("")}</div>` : "";
 }
 
 function renderCalendar() {
   const el = $("#calendar");
   if (!selectedDay) selectedDay = state.user.today;
-  const seg = `<div class="seg" id="calmode"><button data-mode="days" class="${calMode === "days" ? "on" : ""}">По дням</button>` +
-    `<button data-mode="list" class="${calMode === "list" ? "on" : ""}">Списком</button></div>`;
-  const periods = state.periods.map((p) => `<div class="period" data-event="${p.id}"><span class="emoji">🌴</span>
-      <div class="body"><div class="title">${esc(p.title)}</div><div class="meta">${esc(p.span)} · ${p.days} ${plural(p.days, "день", "дня", "дней")}${p.now ? " · сейчас" : ""}</div></div></div>`).join("");
   const strip = state.strip.map((d) => `<button class="day ${d.date === selectedDay ? "on" : ""} ${d.weekend ? "weekend" : ""}" data-day="${d.date}">
       <small>${d.short}</small><span class="n">${d.num}</span><span class="dot">${"<i></i>".repeat(Math.min(d.count, 3))}</span></button>`).join("");
   const day = state.days.find((d) => d.date === selectedDay);
-  const title = day ? day.title : (state.strip.find((d) => d.date === selectedDay) ? "" : "");
   const agenda = day && day.items.length
     ? `<h2>${esc(day.title)}</h2><div class="card">${day.items.map(agendaRow).join("")}</div>`
     : `<h2>${esc(dayTitle(selectedDay))}</h2><div class="card"><div class="empty"><span class="big">🌿</span>Свободный день</div></div>`;
-  const recurring = state.recurring.length ? `<h2>Регулярно</h2><div class="card">${state.recurring.map((r) =>
-      `<div class="row plain" data-event="${r.id}"><div class="body"><div class="title">${esc(r.title)}</div>
-       <div class="meta">🔁 ${esc(r.rule)}, ${esc(r.time)}</div></div></div>`).join("")}</div>` : "";
-  const body = calMode === "list" ? calendarList() : `<div class="strip" id="strip">${strip}</div>` + agenda;
-  el.innerHTML = seg + periods + body + recurring +
-    `<div class="foot">Добавить событие — напиши боту: «маникюр в субботу в 12».</div>`;
+  el.innerHTML = periodsBlock() + `<div class="strip" id="strip">${strip}</div>` + agenda + recurringBlock();
   const on = el.querySelector(".day.on");
   if (on) on.scrollIntoView({inline: "nearest", block: "nearest"});
 }
 
 function dayTitle(iso) {
-  if (iso === state.user.today) return "Сегодня";
+  // как day_title на сервере: «Сегодня, 17 декабря», «Суббота, 19 декабря»
   const d = new Date(iso + "T12:00:00");
   const t = new Date(state.user.today + "T12:00:00"); t.setDate(t.getDate() + 1);
-  if (d.toDateString() === t.toDateString()) return "Завтра";
-  return d.toLocaleDateString("ru-RU", {weekday: "long", day: "numeric", month: "long"}).replace(/^./, (c) => c.toUpperCase());
+  const date = d.toLocaleDateString("ru-RU", {day: "numeric", month: "long"});
+  if (iso === state.user.today) return "Сегодня, " + date;
+  if (d.toDateString() === t.toDateString()) return "Завтра, " + date;
+  return d.toLocaleDateString("ru-RU", {weekday: "long"}).replace(/^./, (c) => c.toUpperCase()) + ", " + date;
 }
 function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
 
@@ -288,7 +294,7 @@ async function eventMenu(id) {
 function renderLists() {
   const el = $("#lists");
   if (!lists.lists.length) {
-    el.innerHTML = `<div class="empty"><span class="big">🗒</span>Списков пока нет.<br>Скажи боту: «добавь в покупки молоко и хлеб».</div>`;
+    el.innerHTML = `<div class="empty"><span class="big">🗒</span>Списков пока нет</div>`;
     return;
   }
   el.innerHTML = lists.lists.map((l) => {
@@ -302,7 +308,7 @@ function renderLists() {
       <div class="card">${items}<form class="add" data-add="${l.id}"><input name="text" placeholder="Добавить пункт" maxlength="200" enterkeyhint="done">
         <button type="submit">Добавить</button></form></div>
       ${done ? `<button class="linkbtn" data-clear="${l.id}">🧹 Убрать отмеченные</button>` : ""}`;
-  }).join("") + `<div class="foot">Нажми на пункт, чтобы отметить. Новый список — скажи боту: «в поездку взять паспорт».</div>`;
+  }).join("");
 }
 
 async function listsCall(path, options) {
@@ -315,14 +321,13 @@ function renderMemory() {
   const el = $("#memory");
   const sections = memory.sections.filter((s) => s.items.length);
   if (!sections.length) {
-    el.innerHTML = `<div class="empty"><span class="big">🧠</span>Пока ничего не знаю о тебе.<br>Скажи боту: «запомни, что я встаю в 7».</div>`;
+    el.innerHTML = `<div class="empty"><span class="big">🧠</span>Пока ничего не знаю о тебе</div>` + habitsBlock();
     return;
   }
   el.innerHTML = sections.map((s) => `<h2>${esc(s.title)}</h2><div class="card">${s.items.map((m) =>
       `<div class="row plain" data-memory="${m.id}"><div class="body"><div class="title">${esc(m.content)}</div>
        ${m.until ? `<div class="meta">до ${esc(m.until)}</div>` : ""}</div></div>`).join("")}</div>`).join("") +
-    `<div class="foot">${memory.auto ? "Запоминаю важное из разговоров сам." : "Запоминаю только по просьбе."} Нажми на факт, чтобы удалить.</div>` +
-    habitsBlock();
+    (memory.auto ? "" : `<div class="foot">Сам из разговоров не запоминаю — только по просьбе.</div>`) + habitsBlock();
 }
 
 function habitsBlock() {
@@ -333,8 +338,7 @@ function habitsBlock() {
   rows.push(kv("Откладываешь", habits.snooze ? `обычно <b>${esc(habits.snooze)}</b>` : esc(habits.snooze_hint)));
   const st = habits.stats;
   return `<h2>Привычки по времени</h2><div class="card">${rows.join("")}</div>
-    <div class="foot">За ${habits.window_days} дней: напоминаний ${st.reminders}, отложено ${st.snoozed}, сделано и назначено тобой — ${st.done}.
-    Если время не названо, ставлю дело на твой обычный час и обхожу глухие часы. Отпуск не учитываю.</div>`;
+    <div class="foot">За ${habits.window_days} дней: напоминаний ${st.reminders}, отложено ${st.snoozed}, сделано и назначено тобой — ${st.done}. Дни отпуска не учитываются.</div>`;
 }
 
 async function memoryMenu(id) {
@@ -356,7 +360,7 @@ async function load() {
     renderTasks(); renderCalendar();
   } catch (e) {
     showError(e.status === 401 ? "Открой PIM из Telegram — через кнопку меню в чате с ботом."
-      : e.status === 403 ? "Сначала напиши боту в Telegram." : "Не получилось загрузить: " + e.message);
+      : e.status === 403 ? "Сначала напиши боту в Telegram." : "Не получилось загрузить. Проверь интернет и открой ещё раз.");
   }
 }
 async function loadMemory() {
@@ -381,8 +385,8 @@ document.addEventListener("click", (e) => {
   if (done) { e.stopPropagation(); completeTask(+done.dataset.done, done.closest(".row")); return; }
   const mode = e.target.closest("[data-mode]");
   if (mode) {
-    calMode = mode.dataset.mode; try { localStorage.setItem("calMode", calMode); } catch (err) {}
-    renderCalendar(); try { tg.HapticFeedback.selectionChanged(); } catch (err) {} return;
+    planMode = mode.dataset.mode; try { localStorage.setItem("planMode", planMode); } catch (err) {}
+    renderTasks(); try { tg.HapticFeedback.selectionChanged(); } catch (err) {} return;
   }
   const item = e.target.closest("[data-item]");
   if (item) {

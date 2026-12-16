@@ -29,8 +29,8 @@ async def test_build_digest_sections(repo, user):
     assert [t.title for t in d.undated] == ["когда-нибудь"]
 
     rendered = format_digest(d, TZ)
-    assert "вт 10.11" in rendered and "23:30 — вечер" in rendered
-    assert "ср 11.11 00:10 — завтра" in rendered
+    assert "вт 10.11" in rendered and "<b>23:30</b>  вечер" in rendered
+    assert "<b>ср 11.11 00:10</b>  завтра" in rendered
 
 
 async def test_long_digest_is_truncated(repo, user):

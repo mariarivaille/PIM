@@ -1,5 +1,6 @@
 import html
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta
 
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
@@ -8,10 +9,10 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pim.core.calendar import Occurrence, rrule_text, rule_text
 from pim.core.models import Event, ItemList, ListItem, Memory, MemoryKind, MemorySource, Task, TaskStatus, utcnow
 from pim.core.text import useful_note
-from pim.core.timeutils import WEEKDAYS_RU, format_local, humanize_until, plural_ru, to_local
+from pim.core.timeutils import WEEKDAYS_RU, day_title, format_local, humanize_until, plural_ru, to_local
 from pim.agent.tools import lead_text
 from pim.learning.timing import MIN_HOUR_SAMPLES, MIN_SNOOZE_SAMPLES, WINDOW_DAYS, TimeProfile
-from pim.lists.matching import list_icon, normalize
+from pim.lists.matching import list_icon
 from pim.reminders.dates import UpcomingDate, days_until_text
 from pim.reminders.digest import Digest
 from pim.reminders.review import Review
@@ -66,7 +67,7 @@ def counter_text(name: str, before_title: str, before_due: str, task: Task, tz: 
 
 
 class ReviewAction(CallbackData, prefix="r"):
-    action: str  # all_tomorrow (старые сообщения) | done
+    action: str  # done
     task_id: int = 0
     number: int = 0  # номер строки в сообщении разбора
 
@@ -151,10 +152,10 @@ def open_list_kb(lst: ItemList) -> InlineKeyboardMarkup:
 
 def people_text(people: list, invite_hint: bool = True) -> str:
     if not people:
-        return ("Пока ты ни с кем не связан(а) в Pim.\n"
+        return ("Пока ты ни с кем не связан(а) в PIM.\n"
                 "/invite — ссылка-приглашение: близкий откроет её, и вы сможете поручать друг другу дела "
                 "(«напомни Андрею купить хлеб») и вести общие списки («поделись покупками с Андреем»).")
-    lines = ["👥 <b>Близкие в Pim</b>"] + [
+    lines = ["👥 <b>Близкие в PIM</b>"] + [
         f"• {html.escape(c.alias)}" + (f" — ещё: {html.escape(', '.join(c.nickname_list))}" if c.nickname_list else "")
         for c, _ in people]
     lines.append("\nМожно поручать дела («напомни Андрею…») и делиться списками («поделись покупками с …»).")
@@ -179,7 +180,7 @@ def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tup
     done = sum(i.done for i in items)
     title = f"{_list_icon(lst.name)} <b>{html.escape(lst.name)}</b>" + (" 👥" if shared else "")
     if not items:
-        text = f"{title}\nПусто — скажи, например: «добавь в {html.escape(lst.name.lower())} …»"
+        text = f"{title}\nПусто"
     else:
         left = len(items) - done
         if not done:
@@ -203,14 +204,13 @@ def list_card(lst: ItemList, items: list[ListItem], shared: bool = False) -> tup
 
 def lists_menu(lists: list[tuple[ItemList, int, int]], shared: set[int] = frozenset()) -> tuple[str, InlineKeyboardMarkup | None]:
     if not lists:
-        return ("Списков пока нет. Скажи, например: «добавь в покупки молоко и хлеб» или "
-                "«в поездку взять зарядку и паспорт» — список создастся сам.", None)
+        return "🗒 Списков пока нет.", None
     kb = InlineKeyboardBuilder()
     for lst, open_, _ in lists:
         kb.button(text=f"{_list_icon(lst.name)} {lst.name} ({open_})" + (" 👥" if lst.id in shared else ""),
                   callback_data=ListAction(action="open", list_id=lst.id))
     kb.adjust(1)
-    return "Твои списки (в скобках — сколько осталось):", kb.as_markup()
+    return "🗒 <b>Списки</b> · в скобках — сколько осталось", kb.as_markup()
 
 
 # Сколько дел показывать карточками в вечернем разборе; остальное — в /tasks
@@ -227,30 +227,24 @@ MEMORY_SECTIONS = [
 
 def _memory_line(memory: Memory, tz: str) -> str:
     until = f" <i>(до {format_local(memory.expires_at, tz)})</i>" if memory.expires_at else ""
-    auto = " <i>(сам)</i>" if memory.source == MemorySource.INFERRED else ""
+    auto = " · <i>сам</i>" if memory.source == MemorySource.INFERRED else ""
     return f"{memory.number}. {html.escape(memory.content)}{until}{auto}"
-
-
-AUTO_MEMORY_HINT = {
-    True: "Важное из разговоров запоминаю сам (помечено «сам»). Выключить: «не запоминай ничего сам».",
-    False: "Сам ничего не запоминаю, только по просьбе. Включить: «запоминай сам».",
-}
 
 
 def memory_list(memories: list[Memory], tz: str, auto_memory: bool = True) -> str:
     """Всё, что бот знает о пользователе, по разделам, с номерами для «удали факт N»."""
     if not memories:
-        return ("Я пока ничего о тебе не знаю.\n"
-                "Скажи, например: «запомни, что мама — Ольга, день рождения 12 марта».\n\n"
-                + AUTO_MEMORY_HINT[auto_memory])
-    parts = ["<b>Что я о тебе знаю</b>"]
+        return "🧠 Я пока ничего о тебе не знаю." + ("" if auto_memory else "\nСам из разговоров не запоминаю — только по просьбе.")
+    parts = ["🧠 <b>Что я о тебе знаю</b>"]
     for kind, title in MEMORY_SECTIONS:
         items = [m for m in memories if m.kind == kind]
         if items:
             parts.append(f"\n<b>{title}</b>")
             parts += [_memory_line(m, tz) for m in items]
-    parts.append("\nЧтобы удалить, напиши «удали факт 3» (можно несколько: «удали факт 3, 5»).")
-    parts.append(AUTO_MEMORY_HINT[auto_memory])
+    if any(m.source == MemorySource.INFERRED for m in memories):
+        parts.append("\n<i>сам</i> — понял из разговоров")
+    if not auto_memory:
+        parts.append("Сам из разговоров не запоминаю — только по просьбе.")
     return _fit(parts)
 
 
@@ -282,7 +276,7 @@ def task_card(task: Task, tz: str, auto_time: bool = False, show_remind: bool = 
     if note := useful_note(task.title, task.notes):
         parts.append(html.escape(note))
     if auto_time and task.due_at:
-        parts.append("<i>Время выбрал сам — если нужно другое, скажи, например «перенеси на 15:00».</i>")
+        parts.append("<i>время выбрал сам</i>")
     return "\n".join(parts)
 
 
@@ -290,8 +284,7 @@ def _digest_line(task: Task, tz: str, with_date: bool) -> str:
     when = ""
     if task.due_at:
         local = to_local(task.due_at, tz)
-        when = format_local(task.due_at, tz) if with_date else f"{local:%H:%M}"
-        when = f"{when} — "
+        when = f"<b>{format_local(task.due_at, tz) if with_date else f'{local:%H:%M}'}</b>  "
     rep = " 🔁" if task.rrule else ""
     return f"• {when}{html.escape(task.title)}{rep}"
 
@@ -303,25 +296,25 @@ def format_digest(digest: Digest, tz: str) -> str:
         parts.append("Дел нет — свободный день 🎉")
         return "\n".join(parts)
     if digest.overdue:
-        parts.append("\n<b>Просрочено:</b>")
+        parts.append("\n<b>⚠️ Просрочено</b>")
         parts += [_digest_line(t, tz, with_date=True) for t in digest.overdue]
     if digest.events:
-        parts.append("\n<b>📅 В календаре:</b>")
-        parts += [f"• {_event_time(o, tz)} {html.escape(o.event.title)}" for o in digest.events]
+        parts.append("\n<b>📅 В календаре</b>")
+        parts += [f"• <b>{_event_time(o, tz)}</b>  {html.escape(o.event.title)}" for o in digest.events]
     if digest.today:
-        parts.append("\n<b>Сегодня:</b>")
+        parts.append("\n<b>Сегодня</b>")
         parts += [_digest_line(t, tz, with_date=False) for t in digest.today]
     elif not digest.events:
         parts.append("\nНа сегодня ничего не запланировано.")
     if digest.dates:
-        parts.append("\n<b>🎂 Скоро:</b>")
-        parts += [f"• {WEEKDAYS_RU[u.occurs.weekday()]} {u.occurs:%d.%m} — {html.escape(u.memory.content)}"
-                  f" ({days_until_text(u.days)})" for u in digest.dates]
+        parts.append("\n<b>🎂 Скоро</b>")
+        parts += [f"• <b>{WEEKDAYS_RU[u.occurs.weekday()]} {u.occurs:%d.%m}</b>  {html.escape(u.memory.content)}"
+                  f" · {days_until_text(u.days)}" for u in digest.dates]
     if digest.upcoming:
-        parts.append("\n<b>Дальше:</b>")
+        parts.append("\n<b>Дальше</b>")
         parts += [_digest_line(t, tz, with_date=True) for t in digest.upcoming]
     if digest.undated:
-        parts.append("\n<b>Без срока:</b>")
+        parts.append("\n<b>Без срока</b>")
         parts += [_digest_line(t, tz, with_date=False) for t in digest.undated]
     return _fit(parts)
 
@@ -331,7 +324,8 @@ def _fit(lines: list[str]) -> str:
     out, size = [], 0
     for i, line in enumerate(lines):
         if size + len(line) + 1 > MAX_MESSAGE_CHARS:
-            out.append(f"…и ещё {sum(1 for l in lines[i:] if l.startswith('•'))} дел, не влезло в сообщение")
+            rest = sum(1 for l in lines[i:] if re.match(r"(•|\d+\.) ", l))
+            out.append(f"…и ещё {rest}, не влезло в сообщение")
             break
         out.append(line)
         size += len(line) + 1
@@ -350,7 +344,7 @@ def _tasks_word(n: int) -> str:
 
 
 def review_line(number: int, task: Task, tz: str) -> str:
-    return f"{number}. {html.escape(task.title)} — {format_local(task.due_at, tz)}"
+    return f"{number}. <b>{format_local(task.due_at, tz)}</b>  {html.escape(task.title)}"
 
 
 def review_messages(review: Review, tz: str) -> list[tuple[str, InlineKeyboardMarkup | None]]:
@@ -373,9 +367,7 @@ def review_messages(review: Review, tz: str) -> list[tuple[str, InlineKeyboardMa
         kb = builder.as_markup()
     if review.later:
         lines += ["", "Ещё сегодня:"]
-        lines += [f"• {html.escape(t.title)} — {to_local(t.due_at, tz):%H:%M}" for t in review.later]
-    if review.moved:
-        lines += ["", "Если что-то уже сделано — нажми ✅ с его номером, другое время или удалить — просто напиши."]
+        lines += [f"• <b>{to_local(t.due_at, tz):%H:%M}</b>  {html.escape(t.title)}" for t in review.later]
     return [("\n".join(lines), kb)]
 
 
@@ -453,7 +445,7 @@ def event_card(event: Event, tz: str) -> str:
         n = _all_day_count(event, tz)
         lines.append(f"🗓 {span}" + (f" · {n} {plural_ru(n, 'день', 'дня', 'дней')}" if n > 1 else ", весь день"))
     else:
-        lines.append(f"🗓 {WEEKDAYS_RU[start.weekday()]} {start:%d.%m}, {_event_time(occ, tz)}")
+        lines.append(f"⏰ {WEEKDAYS_RU[start.weekday()]} {start:%d.%m}, {_event_time(occ, tz)}")
     if event.rrule:
         lines.append(f"🔁 {rrule_text(event, tz)}")
     if event.location:
@@ -476,7 +468,7 @@ def event_reminder_text(occ: Occurrence, tz: str, now) -> str:
     until = humanize_until(occ.start, now, tz)
     head = f"📅 {until.capitalize()} — {'пора собираться' if (occ.event.remind_before or 0) >= 30 else 'скоро начало'}" \
         if until else "📅 Начинается сейчас"
-    lines = [head, "", f"<b>{html.escape(occ.event.title)}</b>", f"🗓 {_event_time(occ, tz)}"]
+    lines = [head, "", f"<b>{html.escape(occ.event.title)}</b>", f"⏰ {_event_time(occ, tz)}"]
     if occ.event.location:
         lines.append(f"📍 {html.escape(occ.event.location)}")
     if note := useful_note(occ.event.title, occ.event.notes):
@@ -485,40 +477,38 @@ def event_reminder_text(occ: Occurrence, tz: str, now) -> str:
 
 
 def calendar_text(events: list[Event], tz: str, now) -> str:
-    """«📅 Календарь»: регулярные события одним блоком, разовые — все будущие, по дням."""
-    lines = ["📅 <b>Календарь</b>"]
+    """«📅 Календарь»: периоды (отпуск, поездка), разовые события по дням, внизу — регулярные."""
     recurring = [e for e in events if e.rrule]
     single = sorted((e for e in events if not e.rrule and e.ends_at > now), key=lambda e: e.starts_at)
     if not recurring and not single:
-        lines.append("\nПусто. Скажи, например: «маникюр в субботу в 12» или «по понедельникам спортзал с 19 до 21».")
-        return "\n".join(lines)
-    if recurring:
-        lines.append("\n<b>Регулярно:</b>")
-        for e in recurring:
-            occ = Occurrence(e, e.starts_at, e.ends_at)
-            lines.append(f"🔁 {rrule_text(e, tz)}, {_event_time(occ, tz)} {html.escape(e.title)}")
+        return "📅 <b>Календарь</b>\n\nСобытий пока нет."
     today = to_local(now, tz).date()
+    lines = ["📅 <b>Календарь</b>"]
+    periods = [e for e in single if _all_day_count(e, tz) > 1]
+    if periods:
+        lines.append("")
+        for e in periods:
+            start = to_local(e.starts_at, tz).date()
+            n = _all_day_count(e, tz)
+            last = start + timedelta(days=n - 1)
+            now_mark = " · сейчас" if start <= today else ""
+            lines.append(f"🌴 <b>{html.escape(e.title)}</b>")
+            lines.append(f"      {_day(start)} – {_day(last)} · {n} {plural_ru(n, 'день', 'дня', 'дней')}{now_mark}")
     day = None
-    for e in single:
+    for e in (e for e in single if _all_day_count(e, tz) <= 1):
         start = to_local(e.starts_at, tz)
-        place = f" · 📍 {html.escape(e.location)}" if e.location else ""
-        if (n := _all_day_count(e, tz)) > 1:
-            # отпуск, командировка — отдельным периодом, а не «весь день до …» внутри первого дня
-            last = start.date() + timedelta(days=n - 1)
-            now_mark = " · Сейчас" if start.date() <= today else ""
-            lines.append(f"\n<b>{_day(start.date())} – {_day(last)}</b> · {n} {plural_ru(n, 'день', 'дня', 'дней')}"
-                         f"{now_mark}")
-            lines.append(f"🌴 {html.escape(e.title)}{place}")
-            day = None  # следующее событие того же дня — снова под заголовком дня
-            continue
         if start.date() != day:
             day = start.date()
-            label = " · Сегодня" if day == today else " · Завтра" if day == today + timedelta(days=1) else ""
-            lines.append(f"\n<b>{_day(day)}</b>{label}")
-        if e.all_day:
-            lines.append(f"📅 Весь день — {html.escape(e.title)}{place}")
-        else:
-            lines.append(f"📅 {_event_time(Occurrence(e, e.starts_at, e.ends_at), tz)} {html.escape(e.title)}{place}")
+            lines += ["", f"<b>{day_title(day, today)}</b>"]
+        when = "весь день" if e.all_day else _event_time(Occurrence(e, e.starts_at, e.ends_at), tz)
+        lines.append(f"<b>{when}</b>  {html.escape(e.title)}")
+        if e.location:
+            lines.append(f"      📍 {html.escape(e.location)}")
+    if recurring:
+        lines += ["", "<b>🔁 Регулярно</b>"]
+        for e in recurring:
+            occ = Occurrence(e, e.starts_at, e.ends_at)
+            lines.append(f"<b>{_event_time(occ, tz)}</b>  {html.escape(e.title)} · {rrule_text(e, tz)}")
     return _fit(lines)
 
 
@@ -533,20 +523,31 @@ def _all_day_count(e: Event, tz: str) -> int:
     return max(1, (to_local(e.ends_at, tz).date() - to_local(e.starts_at, tz).date()).days)
 
 
-def tasks_text(tasks: list[Task], tz: str, events: list[Occurrence] | None = None) -> str:
-    """«Мои задачи»: нумерованный список дел с комментариями (номера понимает агент: «второе сделано»)
-    и ниже — ближайшие события календаря: иначе записанный в календарь маникюр выглядит «не созданным»."""
-    events = events or []
-    if not tasks and not events:
+def tasks_text(tasks: list[Task], tz: str, now: datetime | None = None) -> str:
+    """«Мои задачи»: по дням, время впереди — как в календаре. Номера сквозные, в том же порядке, что в
+    tasks_context: по ним агент понимает «второе сделано»."""
+    if not tasks:
         return "Открытых дел нет 🎉"
+    now = now or utcnow()
+    today = to_local(now, tz).date()
     lines = ["📋 <b>Мои задачи</b>"]
+    group = None
     for i, t in enumerate(tasks, 1):
-        due = f" — {format_local(t.due_at, tz)}" if t.due_at else ""
+        local = to_local(t.due_at, tz) if t.due_at else None
+        if local is None:
+            key, head = "nodate", "<b>Без срока</b>"
+        elif t.due_at <= now and local.date() < today:
+            key, head = "overdue", "<b>⚠️ Просрочено</b>"
+        else:
+            key, head = local.date(), f"<b>{day_title(local.date(), today)}</b>"
+        if key != group:
+            group = key
+            lines += ["", head]
+        when = f"{_day(local.date())} {local:%H:%M}" if key == "overdue" else f"{local:%H:%M}" if local else ""
         rep = " 🔁" if t.rrule else ""
-        lines.append(f"{i}. {html.escape(t.title)}{due}{rep}")
+        lines.append(f"{i}. " + (f"<b>{when}</b>  " if when else "") + f"{html.escape(t.title)}{rep}")
         if note := useful_note(t.title, t.notes):
-            lines.append(f"    <i>{html.escape(note)}</i>")
-    lines.append("\nЧтобы закрыть или перенести — напиши, например: «второе сделано», «третье на пятницу».")
+            lines.append(f"      <i>{html.escape(note)}</i>")
     return _fit(lines)
 
 
