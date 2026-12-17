@@ -51,7 +51,7 @@ def task_json(task: Task, tz: str, today: date, n: int, by_name: str | None = No
     now = utcnow()
     out: dict[str, Any] = {"id": task.id, "n": n, "title": task.title, "notes": useful_note(task.title, task.notes),
                            "group": _task_group(task, today, tz), "recurring": bool(task.rrule), "from": by_name,
-                           "shared": bool(task.share_key)}
+                           "shared_with": getattr(task, "shared_with", None) or []}
     if task.due_at:
         local = to_local(task.due_at, tz)
         out |= {"due": format_local(task.due_at, tz), "time": f"{local:%H:%M}", "date": local.date().isoformat(),
@@ -74,7 +74,7 @@ def event_json(occ: cal.Occurrence, tz: str) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "event", "id": e.id, "title": e.title, "time": _event_time(occ, tz),
                            "sort": "00:00" if e.all_day else f"{to_local(occ.start, tz):%H:%M}",
                            "location": e.location, "notes": useful_note(e.title, e.notes), "recurring": bool(e.rrule),
-                           "shared": bool(e.share_key)}
+                           "shared_with": getattr(e, "shared_with", None) or []}
     if remind := event_reminder(e):
         out["remind"] = remind
     return out
@@ -270,7 +270,7 @@ def create_app(repo: Repository, bot_token: str, on_task_changed=None) -> FastAP
                 day_entry(local.date())["items"].append(
                     {"kind": "task", "id": t.id, "title": t.title, "time": f"{local:%H:%M}", "sort": f"{local:%H:%M}",
                      "notes": useful_note(t.title, t.notes), "recurring": bool(t.rrule), "remind": task_reminder(t, tz),
-                     "shared": bool(t.share_key)})
+                     "shared_with": getattr(t, "shared_with", None) or []})
         for d in days.values():
             d["items"].sort(key=lambda i: (i["sort"], i["kind"] != "event"))
 

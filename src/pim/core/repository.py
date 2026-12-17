@@ -672,10 +672,24 @@ class Repository:
             s.add(task)
         return task
 
+    async def _annotate_shared(self, objs: list[Task | Event | None]) -> None:
+        """Общим делам и событиям — obj.shared_with: с кем ещё (как владелец копии зовёт остальных участников).
+        Для подписи «общее: Андрей» в боте и приложении; не колонка, считается при чтении."""
+        for obj in objs:
+            if obj is None or not obj.share_key:
+                continue
+            is_task = isinstance(obj, Task)
+            rows = await (self.joint_tasks(obj.share_key) if is_task else self.joint_events(obj.share_key))
+            others = [u.id for o, u in rows if u.id != obj.user_id
+                      and (o.status != TaskStatus.CANCELLED if is_task else not o.cancelled)]
+            obj.shared_with = [await self.display_name(obj.user_id, uid) for uid in others]
+
     async def get_task(self, user_id: int, task_id: int) -> Task | None:
         async with self._sm() as s:
             task = await s.get(Task, task_id)
-            return task if task and task.user_id == user_id else None
+            task = task if task and task.user_id == user_id else None
+        await self._annotate_shared([task])
+        return task
 
     async def list_open_tasks(self, user_id: int) -> list[Task]:
         async with self._sm() as s:
@@ -684,9 +698,16 @@ class Repository:
                 .where(Task.user_id == user_id, Task.status == TaskStatus.OPEN)
                 .order_by(Task.due_at.is_(None), Task.due_at, Task.id)
             )
-            return list(res)
+            tasks = list(res)
+        await self._annotate_shared(tasks)
+        return tasks
 
     async def update_task(self, user_id: int, task_id: int, **fields) -> Task | None:
+        task = await self._update_task(user_id, task_id, **fields)
+        await self._annotate_shared([task])
+        return task
+
+    async def _update_task(self, user_id: int, task_id: int, **fields) -> Task | None:
         async with self._sm() as s, s.begin():
             task = await s.get(Task, task_id)
             if not task or task.user_id != user_id:
@@ -778,9 +799,16 @@ class Repository:
     async def get_event(self, user_id: int, event_id: int) -> Event | None:
         async with self._sm() as s:
             event = await s.get(Event, event_id)
-            return event if event and event.user_id == user_id and not event.cancelled else None
+            event = event if event and event.user_id == user_id and not event.cancelled else None
+        await self._annotate_shared([event])
+        return event
 
     async def update_event(self, user_id: int, event_id: int, **fields) -> Event | None:
+        event = await self._update_event(user_id, event_id, **fields)
+        await self._annotate_shared([event])
+        return event
+
+    async def _update_event(self, user_id: int, event_id: int, **fields) -> Event | None:
         async with self._sm() as s, s.begin():
             event = await s.get(Event, event_id)
             if not event or event.user_id != user_id:
@@ -794,9 +822,11 @@ class Repository:
     async def list_events(self, user_id: int) -> list[Event]:
         """Все действующие события пользователя (повторяющиеся разворачивает core/calendar.py)."""
         async with self._sm() as s:
-            return list(await s.scalars(
+            events = list(await s.scalars(
                 select(Event).where(Event.user_id == user_id, Event.cancelled.is_(False)).order_by(Event.starts_at)
             ))
+        await self._annotate_shared(events)
+        return events
 
     async def due_event_reminders(self, now: datetime) -> list[tuple[Event, User]]:
         async with self._sm() as s:

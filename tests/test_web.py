@@ -226,7 +226,7 @@ async def test_shared_from_app(client, repo, user):
     assert his.title == "ИКЕА" and await repo.list_open_tasks(stranger.id) == []  # чужой id ничего не открывает
     form = client.get(f"/api/tasks/{r.json()['id']}", headers=h).json()
     assert form["with_ids"] == [andrey.id]
-    assert client.get("/api/state", headers=h).json()["tasks"][0]["shared"] is True
+    assert client.get("/api/state", headers=h).json()["tasks"][0]["shared_with"] == ["Андрей"]
 
     r = client.post("/api/events", headers=h, json={"title": "Ужин", "date": day, "start": "19:00",
                                                      "with_ids": [andrey.id]})

@@ -212,7 +212,7 @@ function taskRow(t) {
   if (t.in && t.group !== "overdue") meta.push(t.in);
   if (t.group === "overdue") meta.push('<span class="late">просрочено</span>');
   if (t.recurring) meta.push("🔁");
-  if (t.shared) meta.push("👥 общее");
+  if (t.shared_with && t.shared_with.length) meta.push("общее: " + esc(t.shared_with.join(", ")));
   if (t.from) meta.push("от " + esc(t.from));
   return `<div class="row" data-task="${t.id}">
     <button class="check" data-done="${t.id}" aria-label="Сделано"></button>
@@ -284,7 +284,7 @@ function agendaRow(i) {
   const meta = [];
   if (i.location) meta.push("📍 " + esc(i.location));
   if (i.recurring) meta.push("🔁");
-  if (i.shared) meta.push("👥");
+  if (i.shared_with && i.shared_with.length) meta.push("общее: " + esc(i.shared_with.join(", ")));
   if (i.remind) meta.push("🔔 " + esc(i.remind));
   return `<div class="row" data-${i.kind}="${i.id}">
     <div class="time">${a === "Весь день" ? "<b>весь</b>день" : `<b>${esc(a)}</b>${esc(b)}`}</div>

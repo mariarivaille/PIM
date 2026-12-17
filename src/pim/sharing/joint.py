@@ -25,7 +25,7 @@ EVENT_FIELDS = ("title", "starts_at", "ends_at", "all_day", "rrule", "location",
 
 
 def without_people(title: str, names: list[str]) -> str:
-    """«Поездка в ИКЕА с Андреем» → «Поездка в ИКЕА»: копия уйдёт Андрею, а «вместе» и так видно по 👥."""
+    """«Поездка в ИКЕА с Андреем» → «Поездка в ИКЕА»: копия уйдёт Андрею, а что оно общее, видно по подписи «общее: Андрей»."""
     for name in names:
         for word in re.findall(r"\w{3,}", name):
             stem = re.escape(word[:max(3, len(word) - 2)])

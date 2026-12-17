@@ -38,7 +38,8 @@ async def test_joint_task_lifecycle(repo, pair):
     assert his.shared_by == maria.id and mine.shared_by is None and his.due_at - his.remind_at == timedelta(hours=1)
     [hello] = await notices(repo, andrey.id)
     assert hello.startswith("🤝 Мария: общее дело — <b>") and "12:00" in hello
-    assert " 👥" in tasks_text([his], TZ)
+    assert "Съездить в ИКЕА · <i>общее: Мария</i>" in tasks_text(await repo.list_open_tasks(andrey.id), TZ)
+    assert "👥" not in tasks_text(await repo.list_open_tasks(andrey.id), TZ)
 
     # Мария переносит — у Андрея тоже, его «за час» едет следом
     await run_tool(m_ctx, "update_task", {"task_id": mine.id, "time": "15:00"})
@@ -99,7 +100,7 @@ async def test_joint_event(repo, pair):
     assert his.starts_at == mine.starts_at and his.location == "Ленина 5"
     assert his.next_reminder_at == his.starts_at - timedelta(hours=1)
     assert "общее событие в календаре" in (await notices(repo, andrey.id))[0]
-    assert "Ужин у мамы 👥" in calendar_text([his], TZ, utcnow())
+    assert "Ужин у мамы · <i>общее: Андрей Петров</i>" in calendar_text(await repo.list_events(maria.id), TZ, utcnow())
 
     await run_tool(m_ctx, "update_event", {"event_id": mine.id, "start": "20:00", "end": "22:00"})
     his = await repo.get_event(andrey.id, his.id)

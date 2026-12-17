@@ -356,8 +356,13 @@ def _tasks_word(n: int) -> str:
 
 
 def _shared(obj: Task | Event) -> str:
-    """Общее с близкими (sharing/joint.py) — значок после названия."""
-    return " 👥" if getattr(obj, "share_key", None) else ""
+    """Общее с близкими (sharing/joint.py) — подписью после названия: « · общее: Андрей»."""
+    if not getattr(obj, "share_key", None):
+        return ""
+    names = getattr(obj, "shared_with", None)  # заполняет Repository при чтении
+    if names == []:
+        return ""  # остальные участники его уже убрали
+    return " · <i>" + html.escape("общее: " + ", ".join(names) if names else "общее") + "</i>"
 
 
 MOVED_HEADER = "Не успели — перенёс на завтра"
