@@ -212,13 +212,13 @@ function taskRow(t) {
   if (t.in && t.group !== "overdue") meta.push(t.in);
   if (t.group === "overdue") meta.push('<span class="late">просрочено</span>');
   if (t.recurring) meta.push("🔁");
-  if (t.shared_with && t.shared_with.length) meta.push("общее: " + esc(t.shared_with.join(", ")));
   if (t.from) meta.push("от " + esc(t.from));
   return `<div class="row" data-task="${t.id}">
     <button class="check" data-done="${t.id}" aria-label="Сделано"></button>
     <div class="body"><div class="title">${esc(t.title)}</div>
       ${meta.length ? `<div class="meta">${meta.join(" · ")}</div>` : ""}
       ${t.remind ? `<div class="meta">🔔 ${esc(t.remind)}</div>` : ""}
+      ${sharedLine(t)}
       ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}</div></div>`;
 }
 
@@ -284,13 +284,18 @@ function agendaRow(i) {
   const meta = [];
   if (i.location) meta.push("📍 " + esc(i.location));
   if (i.recurring) meta.push("🔁");
-  if (i.shared_with && i.shared_with.length) meta.push("общее: " + esc(i.shared_with.join(", ")));
   if (i.remind) meta.push("🔔 " + esc(i.remind));
   return `<div class="row" data-${i.kind}="${i.id}">
     <div class="time">${a === "Весь день" ? "<b>весь</b>день" : `<b>${esc(a)}</b>${esc(b)}`}</div>
     <div class="body ${cls}"><div class="title">${esc(i.title)}</div>
       ${meta.length ? `<div class="meta">${meta.join(" · ")}</div>` : ""}
+      ${sharedLine(i)}
       ${i.notes ? `<div class="notes">${esc(i.notes)}</div>` : ""}</div></div>`;
+}
+
+function sharedLine(x) {
+  // как в боте: строка «👥 Андрей» под делом или событием
+  return x.shared_with && x.shared_with.length ? `<div class="meta">👥 ${esc(x.shared_with.join(", "))}</div>` : "";
 }
 
 function eventsList() {
@@ -489,7 +494,7 @@ function renderLists() {
         <button class="check ${i.done ? "done" : ""}" aria-label="Отметить"></button>
         <div class="body"><div class="title">${esc(i.text)}</div></div></div>`).join("");
     return `<div class="listhead"><h2>${l.icon} ${esc(l.name)}</h2><span class="meta">${count}</span></div>
-      ${l.shared_with.length ? `<div class="meta sharedcap">общий: ${esc(l.shared_with.join(", "))}</div>` : ""}
+      ${l.shared_with.length ? `<div class="meta sharedcap">👥 ${esc(l.shared_with.join(", "))}</div>` : ""}
       <div class="card">${items}<form class="add" data-add="${l.id}"><input name="text" placeholder="Добавить пункт" maxlength="200" enterkeyhint="done">
         <button type="submit">Добавить</button></form></div>
       ${done ? `<button class="linkbtn" data-clear="${l.id}">🧹 Убрать отмеченные</button>` : ""}
